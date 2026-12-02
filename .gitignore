@@ -38,3 +38,6 @@ RENDER-CONFIGURACION.md
 
 # Chrome de Puppeteer (se descarga en el build, ver .puppeteerrc.cjs)
 /.cache/
+
+# Respaldos de scripts de limpieza (datos de clientes)
+respaldo-limpieza-*.json
