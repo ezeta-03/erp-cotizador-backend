@@ -80,23 +80,44 @@ async function firmar(nombreArchivo, xml) {
   return { xmlFirmado: contenido.toString("utf8"), hash: r.codigo_hash || null };
 }
 
-// Devuelve { aceptado, mensaje, codigo, cdrXml, ticket }
-async function enviar(nombreArchivo, xmlFirmado) {
-  const r = await conToken(`/api/cpe/enviar${sufijo()}`, {
-    nombre_xml_firmado: nombreArchivo,
-    contenido_xml_firmado: Buffer.from(xmlFirmado, "utf8").toString("base64"),
-  });
-  const cdrXml = r.cdr ? Buffer.from(r.cdr, "base64").toString("utf8") : null;
-  const codigoCdr = cdrXml?.match(/<cbc:ResponseCode[^>]*>([^<]+)</)?.[1];
-  const codigoMsg = String(r.mensaje || "").match(/\b(\d{4})\b/)?.[1];
+// CDR (constancia de SUNAT) en texto; el PSE lo manda plano o dentro de un ZIP.
+function leerCdr(base64) {
+  if (!base64) return null;
+  const buf = Buffer.from(base64, "base64");
+  return (buf.subarray(0, 2).toString() === "PK" ? unzipPrimerArchivo(buf).contenido : buf).toString("utf8");
+}
+
+// Interpreta la respuesta de /cpe/enviar. Si hay CDR manda su código:
+// 0 aceptado · 4000 o más aceptado con observaciones · 2000-3999 rechazado ·
+// 0100-1999 excepción (SUNAT no registró el comprobante, se puede reintentar).
+// Sin CDR, el código se busca en el mensaje sin confundirlo con el año de una fecha.
+function interpretarEnvio(r) {
+  const cdrXml = leerCdr(r.cdr);
+  const codigoCdr = cdrXml?.match(/<(?:\w+:)?ResponseCode[^>]*>\s*([^<\s]+)\s*</)?.[1];
+  const codigoMsg = String(r.mensaje || "").match(/(?<![\d/.-])(\d{4})(?![\d/.-])/)?.[1]
+    ?? String(r.mensaje || "").match(/^\s*(\d{4})\b/)?.[1];
+  const n = codigoCdr === undefined ? null : Number(codigoCdr);
+  const sinCodigo = n === null || Number.isNaN(n);
+  const cdrAcepta = sinCodigo || n === 0 || n >= 4000;
+  const cdrRechaza = !sinCodigo && n >= 2000 && n < 4000;
+  const observaciones = cdrXml ? [...cdrXml.matchAll(/<cbc:Note[^>]*>([^<]+)</g)].map((m) => m[1].trim()).filter((t) => /^4\d{3}/.test(t)) : [];
   return {
-    aceptado: r.rechazado === false && !!cdrXml,
-    rechazado: r.rechazado === true,
-    mensaje: r.mensaje || null,
+    aceptado: r.rechazado === false && !!cdrXml && cdrAcepta,
+    rechazado: r.rechazado === true || cdrRechaza,
+    mensaje: [r.mensaje, ...observaciones].filter(Boolean).join(" · ") || null,
     codigo: codigoCdr ?? codigoMsg ?? null,
     cdrXml,
     ticket: r.ticket || null,
   };
 }
 
-module.exports = { firmar, enviar, obtenerToken, ErrorPSE };
+// Devuelve { aceptado, rechazado, mensaje, codigo, cdrXml, ticket }
+async function enviar(nombreArchivo, xmlFirmado) {
+  const r = await conToken(`/api/cpe/enviar${sufijo()}`, {
+    nombre_xml_firmado: nombreArchivo,
+    contenido_xml_firmado: Buffer.from(xmlFirmado, "utf8").toString("base64"),
+  });
+  return interpretarEnvio(r);
+}
+
+module.exports = { firmar, enviar, obtenerToken, interpretarEnvio, ErrorPSE };

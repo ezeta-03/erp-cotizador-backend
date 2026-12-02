@@ -1,5 +1,6 @@
 // Reportes de Zaazmago: recaudado vs por cobrar, por mes, en soles.
-//  - Facturado: total de las facturas y boletas emitidas en el mes (sin anuladas).
+//  - Facturado: facturas y boletas emitidas en el mes (sin anuladas), menos sus notas
+//    de crédito parciales y más sus notas de débito.
 //  - Recaudado: cobros y detracciones recibidos en el mes (por la fecha del pago),
 //    de cualquier documento de Zaazmago. Las retenciones no son dinero que entra.
 //  - Por cobrar: saldo pendiente hoy (cliente + detracción) de lo emitido en el mes.
@@ -53,7 +54,7 @@ async function recaudoVsCobrar(desde, hasta) {
     if (!fila) continue;
     const cobro = resumenCobro(c, c.pagos, c.notasCredito);
     if (!cobro || cobro.estado === "ANULADO") continue;
-    fila.facturado += enSoles(c.total, c);
+    fila.facturado += enSoles(r2(c.total - cobro.notasCredito + cobro.notasDebito), c);
     fila.porCobrar += enSoles(cobro.saldo, c) + cobro.saldoDetraccion;
   }
 

@@ -19,16 +19,22 @@ const ESTRUCTURA = {
   NOTA_DEBITO: { raiz: "DebitNote", linea: "DebitNoteLine", cantidad: "DebitedQuantity", totales: "RequestedMonetaryTotal" },
 };
 
+// Escapa para XML. Además convierte saltos de línea, tabuladores y caracteres de
+// control en espacios: SUNAT no los admite en los textos.
 const esc = (v) =>
   String(v ?? "")
+    .replace(/[\u0000-\u001F\u007F]+/g, " ")
+    .replace(/ {2,}/g, " ")
+    .trim()
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
 
 const m2 = (n) => Number(n).toFixed(2);
-// Precios unitarios: SUNAT admite hasta 10 decimales; se recortan ceros.
-const mPrecio = (n) => String(Number(Number(n).toFixed(6)));
+// Precios unitarios y cantidades: SUNAT admite hasta 10 decimales; se recortan ceros
+// (sin notación científica ni restos de coma flotante como 0.30000000000000004).
+const mPrecio = (n) => Number(n).toFixed(10).replace(/\.?0+$/, "");
 
 function numeroDocumento(serie, correlativo) {
   return `${serie}-${String(correlativo).padStart(8, "0")}`;
@@ -128,7 +134,7 @@ function bloqueLinea(item, moneda, tipo) {
   return `
   <cac:${tag}>
     <cbc:ID>${item.orden}</cbc:ID>
-    <cbc:${tagCantidad} unitCode="${esc(item.unidad)}">${item.cantidad}</cbc:${tagCantidad}>
+    <cbc:${tagCantidad} unitCode="${esc(item.unidad)}">${mPrecio(item.cantidad)}</cbc:${tagCantidad}>
     <cbc:LineExtensionAmount currencyID="${moneda}">${m2(item.valorVenta)}</cbc:LineExtensionAmount>
     <cac:PricingReference>
       <cac:AlternativeConditionPrice>

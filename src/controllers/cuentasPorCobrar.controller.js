@@ -323,3 +323,6 @@ exports.enviarRecordatorio = async (req, res) => {
     res.status(500).json({ message: "Error enviando recordatorio", error: error.message });
   }
 };
+
+// Cartera completa para el dashboard general (mismos datos que el resumen).
+exports.cartera = cartera;

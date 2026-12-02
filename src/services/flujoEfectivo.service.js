@@ -4,7 +4,8 @@
 //    del Banco de la Nación, con detalle por cliente. Las retenciones no son
 //    dinero que entra (el cliente las paga a SUNAT) y quedan fuera.
 //  - Salidas: pagos y detracciones a proveedores por categoría de gasto (con
-//    detalle por proveedor) y cuotas de alquiler de paneles pagadas.
+//    detalle por proveedor), cuotas de alquiler de paneles y planillas pagadas.
+//    Depositar una detracción propia es un traslado entre nuestras cuentas: no cuenta.
 //  - Salidas por línea de negocio: lo pagado a cada proveedor repartido según
 //    sus porcentajes.
 // Dos vistas:
@@ -120,7 +121,7 @@ function saldoAlInicio(cuentasMoneda, movsPorCuenta, ym) {
 async function flujoEfectivo(desde, hasta) {
   const meses = mesesEntre(desde, hasta);
   const rango = { gte: inicioDia(desde), lte: finDia(hasta) };
-  const [cobros, pagos, cuotas, categorias, repartos, cuentasDb] = await Promise.all([
+  const [cobros, pagos, cuotas, categorias, repartos, cuentasDb, planillas] = await Promise.all([
     prisma.pagoComprobante.findMany({
       where: { fecha: rango },
       select: {
@@ -153,6 +154,7 @@ async function flujoEfectivo(desde, hasta) {
     prisma.categoriaGasto.findMany({ include: { padre: { select: { nombre: true } } } }),
     repartosPorProveedor(),
     prisma.cuentaFinanciera.findMany({ select: { id: true, moneda: true, saldoInicial: true, fechaSaldoInicial: true } }),
+    prisma.planilla.findMany({ where: { pagadaAt: rango }, select: { periodo: true, totalNeto: true, pagadaAt: true } }),
   ]);
 
   // ── Cuentas: saldo al cierre de cada mes, por moneda ──
@@ -227,6 +229,15 @@ async function flujoEfectivo(desde, hasta) {
     const b = bloqueDe(mon.moneda);
     b.salidas.sumar(clave, "Alquiler de paneles", ym, mon.monto, proveedor);
     for (const parte of b.lineas.agregar(null, mon.monto)) b.porLinea.sumar(parte.clave, parte.nombre, ym, parte.monto);
+  }
+
+  // Planillas: siempre en soles y sin línea de negocio.
+  for (const p of planillas) {
+    const ym = fechaLima(p.pagadaAt).slice(0, 7);
+    for (const b of [{ salidas, lineas, porLinea }, bloqueDe("PEN")]) {
+      b.salidas.sumar("PLANILLAS", "Planillas", ym, p.totalNeto, `Planilla ${p.periodo}`);
+      for (const parte of b.lineas.agregar(null, p.totalNeto)) b.porLinea.sumar(parte.clave, parte.nombre, ym, parte.monto);
+    }
   }
 
   const ent = entradas.cerrar(meses);

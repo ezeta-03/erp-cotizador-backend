@@ -7,6 +7,7 @@
 // cambio) y su saldo anterior es lo acumulado en el año hasta antes del periodo.
 const prisma = require("../config/prisma");
 const { r2 } = require("./cobros.service");
+const { ultimoDia } = require("./planilla.service");
 const { fechaLima } = require("./antiguedad.service");
 const { numeroDocumento } = require("./sunat/ubl");
 const { movimientosDe } = require("./cajaBancos.service");
@@ -147,6 +148,25 @@ async function gastos(desde, hasta) {
   }
   if (porCategoria.has("SIN")) {
     resultado.push(cerrar({ clave: "CAT-SIN", nombre: "Sin categoría", grupo: "GASTO_OPERATIVO", naturaleza: "DEUDORA", moneda: "PEN" }, porCategoria.get("SIN"), desde));
+  }
+  // Planillas cerradas del periodo: gasto operativo (sueldos netos, comisiones incluidas) en la fecha del cierre contable.
+  // Desde enero: lo anterior al periodo es su saldo acumulado del año, como en el resto de gastos.
+  const planillas = await prisma.planilla.findMany({
+    where: { estado: "CERRADA", periodo: { gte: `${desde.slice(0, 4)}-01`, lte: hasta.slice(0, 7) } },
+    select: { id: true, periodo: true, totalNeto: true, totalComision: true },
+    orderBy: { periodo: "asc" },
+  });
+  const movsPlanilla = planillas
+    .map((p) => ({ p, fecha: ultimoDia(p.periodo) }))
+    .filter(({ fecha }) => fecha <= hasta)
+    .map(({ p, fecha }) => ({
+      documentoId: p.id, conciliado: null, fecha, documento: `Planilla ${p.periodo}`,
+      concepto: `Sueldos netos del mes (comisiones S/ ${p.totalComision.toFixed(2)})`,
+      tercero: "Trabajadores", debe: p.totalNeto, haber: 0,
+    }));
+  for (const m of movsPlanilla) if (m.fecha >= desde) lineas.agregar(null, m.debe);
+  if (movsPlanilla.length) {
+    resultado.push(cerrar({ clave: "CAT-PLANILLAS", nombre: "Planillas", grupo: "GASTO_OPERATIVO", naturaleza: "DEUDORA", moneda: "PEN" }, movsPlanilla, desde));
   }
   const cuentas = resultado
     .filter((c) => c.movimientos.length || c.saldoFinal)

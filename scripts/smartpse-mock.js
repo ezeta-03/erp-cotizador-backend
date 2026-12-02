@@ -199,6 +199,11 @@ app.get("/migo/api/v2/dni/:dni", migoAuth, (req, res) => {
   res.json({ success: true, dni, nombre: `PERSONA DE PRUEBA ${dni.slice(-4)}` });
 });
 
+// Tipo de cambio fijo para probar comprobantes en dólares.
+app.get(["/migo/api/v2/tipo-cambio/sunat", "/migo/api/v2/tipo-cambio/sunat/ultimo"], migoAuth, (req, res) => {
+  res.json({ success: true, fecha: req.query.fecha || new Date().toISOString().slice(0, 10), precio_compra: "3.74", precio_venta: "3.75" });
+});
+
 app.get("/migo/api/v2/cpe", migoAuth, (req, res) => {
   const { ruc_emisor, tipo_comprobante, serie, numero, fecha_emision } = req.query;
   if (!ruc_emisor || !tipo_comprobante || !serie || !numero || !fecha_emision) {

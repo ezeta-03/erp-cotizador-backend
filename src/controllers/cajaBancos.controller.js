@@ -73,14 +73,16 @@ async function datosCuenta(body, actual = null) {
   return data;
 }
 
-// Cobros, pagos y cuotas que ya usan la cuenta.
+// Cobros, pagos, cuotas, planillas y depósitos de detracción que ya usan la cuenta.
 async function usos(id) {
-  const [a, b, c] = await Promise.all([
+  const cantidades = await Promise.all([
     prisma.pagoComprobante.count({ where: { cuentaFinancieraId: id } }),
     prisma.pagoCuentaPorPagar.count({ where: { cuentaFinancieraId: id } }),
     prisma.proveedorCuota.count({ where: { cuentaFinancieraId: id } }),
+    prisma.planilla.count({ where: { cuentaFinancieraId: id } }),
+    prisma.detraccionPorDepositar.count({ where: { OR: [{ cuentaFinancieraId: id }, { cuentaOrigenId: id }] } }),
   ]);
-  return a + b + c;
+  return cantidades.reduce((a, n) => a + n, 0);
 }
 
 exports.crear = async (req, res) => {

@@ -14,7 +14,7 @@
     "seed:completo": "node prisma/seed-completo.js",
     "seed:proveedores": "node prisma/seed-proveedores.js",
     "seed:mupis": "node prisma/seed-mupis.js",
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node --test test/finanzas.test.js",
     "diagnostico-db": "node test-db.js",
     "diagnostico-pdf": "node diagnostico-pdf.js",
     "check-system": "node check-system.js",

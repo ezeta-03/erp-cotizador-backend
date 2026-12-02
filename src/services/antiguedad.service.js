@@ -63,11 +63,8 @@ function sumarTramos(a, b) {
   return a;
 }
 
-// Plazo SUNAT para depositar una detracción: 5.º día hábil del mes siguiente
-// al de la emisión (aaaa-mm-dd). Cuenta lunes a viernes, sin feriados.
-function plazoDetraccion(fechaEmisionIso) {
-  const [anio, mes] = fechaEmisionIso.split("-").map(Number);
-  const d = new Date(Date.UTC(anio, mes, 1)); // día 1 del mes siguiente
+// Quinto día hábil contando desde una fecha (incluida). Lunes a viernes, sin feriados.
+function quintoHabilDesde(d) {
   let habiles = 0;
   for (;;) {
     const dia = d.getUTCDay();
@@ -76,4 +73,19 @@ function plazoDetraccion(fechaEmisionIso) {
   }
 }
 
-module.exports = { TRAMOS, tramosVacios, cronograma, antiguedad, sumarTramos, diasEntre, fechaLima, plazoDetraccion };
+// Plazo del cliente (o nuestro, con proveedores) para depositar una detracción: 5.º día
+// hábil del mes siguiente al de la emisión (aaaa-mm-dd). Es el tope: si paga antes,
+// SUNAT exige depositar a más tardar en la fecha de pago.
+function plazoDetraccion(fechaEmisionIso) {
+  const [anio, mes] = fechaEmisionIso.split("-").map(Number);
+  return quintoHabilDesde(new Date(Date.UTC(anio, mes, 1))); // día 1 del mes siguiente
+}
+
+// Plazo cuando la depositamos nosotros porque el cliente nos pagó el total: 5.º día
+// hábil siguiente a la fecha en que se recibió el total (art. 16 R.S. 183-2004/SUNAT).
+function plazoDetraccionPrestador(fechaCobroIso) {
+  const [anio, mes, dia] = fechaCobroIso.split("-").map(Number);
+  return quintoHabilDesde(new Date(Date.UTC(anio, mes - 1, dia + 1)));
+}
+
+module.exports = { TRAMOS, tramosVacios, cronograma, antiguedad, sumarTramos, diasEntre, fechaLima, plazoDetraccion, plazoDetraccionPrestador };

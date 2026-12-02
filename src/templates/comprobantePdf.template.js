@@ -141,14 +141,22 @@ ${cuentasPdf.estilos()}
   <div class="pie">
     <div style="flex:1">
       <div class="son">SON: ${esc(numeroALetras(c.total, c.moneda))}</div>
+      <div class="gratuitas">Valor de Venta de Operaciones Gratuitas: ${S(0)}</div>
       ${detraccion}
       ${retencion}
       ${cuotas}
       ${["FACTURA", "BOLETA"].includes(c.tipo) ? cuentasPdf(c.cuentasBancarias, { titulo: "Cuentas para el pago" }) : ""}
     </div>
     <table class="totales">
-      <tr><td>Op. Gravadas</td><td class="num">${S(c.valorVenta)}</td></tr>
+      <tr><td>Sub Total Ventas</td><td class="num">${S(c.valorVenta)}</td></tr>
+      <tr><td>Anticipos</td><td class="num">${S(0)}</td></tr>
+      <tr><td>Descuentos</td><td class="num">${S(0)}</td></tr>
+      <tr><td>Valor Venta</td><td class="num">${S(c.valorVenta)}</td></tr>
+      <tr><td>ISC</td><td class="num">${S(0)}</td></tr>
       <tr><td>IGV (18%)</td><td class="num">${S(c.igv)}</td></tr>
+      <tr><td>Otros Cargos</td><td class="num">${S(0)}</td></tr>
+      <tr><td>Otros Tributos</td><td class="num">${S(0)}</td></tr>
+      <tr><td>Monto de redondeo</td><td class="num">${S(0)}</td></tr>
       <tr class="imp"><td>Importe Total</td><td class="num">${S(c.total)}</td></tr>
     </table>
   </div>

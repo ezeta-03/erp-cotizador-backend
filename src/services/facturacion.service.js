@@ -25,9 +25,32 @@ async function cargar(id) {
   });
 }
 
+// Comprobantes que se están enviando ahora: evita dos envíos a la vez del mismo
+// (doble clic en Reenviar, o reenviar mientras el primer envío aún espera a SUNAT).
+const enviando = new Set();
+
+// Estado final según la respuesta de SUNAT. 1033 = "registrado previamente": solo es
+// nuestro comprobante si ya lo habíamos intentado enviar con este mismo XML. En el
+// primer intento significa que otro sistema usó ese número: no se da por aceptado.
+function estadoDeEnvio(r, intentoPrevio) {
+  if (r.aceptado) return "ACEPTADO";
+  if (r.codigo === "1033") return intentoPrevio ? "ACEPTADO" : "RECHAZADO";
+  return r.rechazado ? "RECHAZADO" : "ERROR";
+}
+
 // Firma y envía un comprobante ya numerado. Nunca lanza por errores del PSE:
 // los deja registrados en el comprobante (estado ERROR) para poder reintentar.
 async function emitir(id) {
+  if (enviando.has(id)) throw Object.assign(new Error("El comprobante ya se está enviando a SUNAT; espera unos segundos"), { status: 409 });
+  enviando.add(id);
+  try {
+    return await emitirUnaVez(id);
+  } finally {
+    enviando.delete(id);
+  }
+}
+
+async function emitirUnaVez(id) {
   const c = await cargar(id);
   const archivo = nombreArchivo(emisor.ruc, c.tipo, c.serie, c.correlativo);
 
@@ -39,7 +62,8 @@ async function emitir(id) {
     const codigo = Number(c.sunatCodigo);
     const excepcionSunat = c.estado === "ERROR" && codigo >= 100 && codigo < 2000 && codigo !== 1033;
     let { xmlFirmado, hash } = c;
-    if (!xmlFirmado || excepcionSunat) {
+    const intentoPrevio = !!xmlFirmado && !excepcionSunat;
+    if (!intentoPrevio) {
       const firmado = await pse.firmar(archivo, generarXml(c, emisor));
       xmlFirmado = firmado.xmlFirmado;
       hash = firmado.hash;
@@ -47,9 +71,7 @@ async function emitir(id) {
     }
 
     const r = await pse.enviar(archivo, xmlFirmado);
-    // 1033: SUNAT ya lo tenía registrado (un intento anterior sí llegó).
-    const yaRegistrado = r.codigo === "1033";
-    const estado = r.aceptado || yaRegistrado ? "ACEPTADO" : r.rechazado ? "RECHAZADO" : "ERROR";
+    const estado = estadoDeEnvio(r, intentoPrevio);
 
     await prisma.comprobante.update({
       where: { id },
@@ -71,4 +93,4 @@ async function emitir(id) {
   return cargar(id);
 }
 
-module.exports = { emitir, siguienteCorrelativo, r2 };
+module.exports = { emitir, siguienteCorrelativo, estadoDeEnvio, r2 };

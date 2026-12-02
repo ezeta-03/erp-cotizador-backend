@@ -1,6 +1,7 @@
 // Caja y Bancos: cuenta de cada cobro/pago y saldos de las cuentas.
 // Saldo = saldoInicial (a fechaSaldoInicial) + cobros que entraron − pagos y
-// cuotas de paneles que salieron desde esa fecha, en la moneda de la cuenta.
+// cuotas de paneles que salieron desde esa fecha, en la moneda de la cuenta. El depósito
+// de una detracción propia es un traslado: sale de una cuenta y entra a la del BN.
 const prisma = require("../config/prisma");
 const migo = require("./migo.client");
 const { r2 } = require("./cobros.service");
@@ -40,7 +41,7 @@ async function movimientosDe(cuenta, { desde, hasta } = {}) {
     gte: desde && new Date(`${desde}T00:00:00-05:00`) > corte ? new Date(`${desde}T00:00:00-05:00`) : corte,
     ...(hasta && { lte: new Date(`${hasta}T23:59:59-05:00`) }),
   };
-  const [cobros, pagos, cuotas] = await Promise.all([
+  const [cobros, pagos, cuotas, detracciones, planillas] = await Promise.all([
     prisma.pagoComprobante.findMany({
       where: { cuentaFinancieraId: cuenta.id, fecha: rango },
       select: {
@@ -62,8 +63,31 @@ async function movimientosDe(cuenta, { desde, hasta } = {}) {
         proveedor: { select: { nombre: true, razonSocial: true } },
       },
     }),
+    prisma.detraccionPorDepositar.findMany({
+      where: { OR: [{ cuentaFinancieraId: cuenta.id }, { cuentaOrigenId: cuenta.id }], estado: "DEPOSITADA", depositadaAt: rango },
+      select: {
+        id: true, cuentaOrigenId: true, cuentaFinancieraId: true, monto: true, depositadaAt: true, numeroOperacion: true,
+        comprobante: { select: { id: true, serie: true, correlativo: true } },
+      },
+    }),
+    prisma.planilla.findMany({
+      where: { cuentaFinancieraId: cuenta.id, pagadaAt: rango },
+      select: { id: true, periodo: true, totalNeto: true, pagadaAt: true, numeroOperacion: true },
+    }),
   ]);
   return [
+    ...planillas.map((p) => ({
+      origen: "PLANILLA", id: p.id, fecha: fechaLima(p.pagadaAt), ingreso: 0, egreso: p.totalNeto,
+      concepto: `Pago de planilla ${p.periodo}`,
+      tercero: "Trabajadores", medio: "TRANSFERENCIA", numeroOperacion: p.numeroOperacion, documentoId: null,
+    })),
+    ...detracciones.map((d) => ({
+      // Entra a la cuenta del BN y sale de la de origen (los registros antiguos, sin origen, solo salían).
+      ...(d.cuentaOrigenId && d.cuentaFinancieraId === cuenta.id ? { ingreso: d.monto, egreso: 0 } : { ingreso: 0, egreso: d.monto }),
+      origen: "DETRACCION_BN", id: d.id, fecha: fechaLima(d.depositadaAt),
+      concepto: "Depósito de detracción " + numeroDocumento(d.comprobante.serie, d.comprobante.correlativo),
+      tercero: "Banco de la Nación", medio: "DEPOSITO", numeroOperacion: d.numeroOperacion, documentoId: d.comprobante.id,
+    })),
     ...cobros.map((p) => ({
       origen: "COBRO", id: p.id, fecha: fechaLima(p.fecha), ingreso: p.montoCuenta ?? p.monto, egreso: 0,
       concepto: `${p.tipo === "DETRACCION" ? "Detracción" : "Cobro"} ${numeroDocumento(p.comprobante.serie, p.comprobante.correlativo)}`,

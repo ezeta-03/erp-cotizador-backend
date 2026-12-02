@@ -1,7 +1,7 @@
 const prisma = require("../config/prisma");
 const { IGV_RATE } = require("../config/negocio");
 const migo = require("../services/migo.client");
-const { r2, hoyLima, MEDIOS_PAGO, TOLERANCIA } = require("../services/cobros.service");
+const { r2, hoyLima, saldoDeDetraccion, maximoDetraccion, MEDIOS_PAGO, TOLERANCIA } = require("../services/cobros.service");
 const { cronograma, antiguedad, tramosVacios, sumarTramos, diasEntre, fechaLima, plazoDetraccion } = require("../services/antiguedad.service");
 const { leerCondicion } = require("../utils/condicionPago");
 const { sincronizarEstadoContrato } = require("./proveedores.controller");
@@ -336,7 +336,7 @@ function resumenPago(c, hoy = hoyLima()) {
   const pagado = suma("PAGO");
   const detraccionPagada = suma("DETRACCION");
   const saldo = r2(Math.max(neto - pagado, 0));
-  const saldoDetraccion = r2(Math.max((c.detraccionMonto || 0) - detraccionPagada, 0));
+  const saldoDetraccion = saldoDeDetraccion(c.detraccionMonto || 0, detraccionPagada);
   const cuotas = cronograma({ formaPago: c.formaPago, cuotas: c.cuotas, fechaEmision: c.fechaEmision, monto: neto });
   const { tramos, vencimiento, diasVencido } = antiguedad(cuotas, saldo, hoy);
 
@@ -671,7 +671,7 @@ exports.registrarPago = async (req, res) => {
     if (!MEDIOS_PAGO.includes(medio)) throw new ErrorValidacion(`medio debe ser uno de: ${MEDIOS_PAGO.join(", ")}`);
     if (!(monto > 0)) throw new ErrorValidacion("El monto debe ser mayor a 0");
     if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || fecha > hoyLima()) throw new ErrorValidacion("Indica una fecha de pago válida (no futura)");
-    const pendiente = tipo === "DETRACCION" ? c.pago.saldoDetraccion : c.pago.saldo;
+    const pendiente = tipo === "DETRACCION" ? maximoDetraccion(c.detraccionMonto || 0, c.pago.detraccionPagada) : c.pago.saldo;
     if (monto > pendiente + TOLERANCIA) {
       throw new ErrorValidacion(`El monto supera lo pendiente${tipo === "DETRACCION" ? " de detracción (S/)" : ""}: ${pendiente.toFixed(2)}`);
     }
@@ -685,14 +685,21 @@ exports.registrarPago = async (req, res) => {
     // Constancia opcional: se sube antes y, si el pago no se guarda, se borra del bucket.
     const adjuntos = await almacenamiento.subirTodos(`pagos/${id}`, req.files);
     try {
-      await prisma.pagoCuentaPorPagar.create({
-        data: {
-          cuentaId: id, tipo, monto, medio, fecha: fechaDia(fecha), ...enCuenta,
-          numeroOperacion: texto(req.body.numeroOperacion, 60),
-          nota: texto(req.body.nota),
-          usuarioId: req.user.id,
-          ...(adjuntos.length && { adjuntos: { create: adjuntos.map((a) => ({ ...a, usuarioId: req.user.id })) } }),
-        },
+      await prisma.$transaction(async (tx) => {
+        // Bloquea el documento: un doble clic no registra el mismo pago dos veces.
+        await tx.$queryRaw`SELECT id FROM "CuentaPorPagar" WHERE id = ${id} FOR UPDATE`;
+        if ((await tx.pagoCuentaPorPagar.count({ where: { cuentaId: id } })) !== c.pagos.length) {
+          throw new ErrorValidacion("Se acaba de registrar otro pago de este documento: revisa el saldo antes de continuar", 409);
+        }
+        await tx.pagoCuentaPorPagar.create({
+          data: {
+            cuentaId: id, tipo, monto, medio, fecha: fechaDia(fecha), ...enCuenta,
+            numeroOperacion: texto(req.body.numeroOperacion, 60),
+            nota: texto(req.body.nota),
+            usuarioId: req.user.id,
+            ...(adjuntos.length && { adjuntos: { create: adjuntos.map((a) => ({ ...a, usuarioId: req.user.id })) } }),
+          },
+        });
       });
     } catch (error) {
       await almacenamiento.borrar(adjuntos.map((a) => a.ruta));
@@ -1010,3 +1017,31 @@ exports.gastoDeProyecto = async (proyectoId) => {
 
 // Para Compras: estado de pago de los documentos vinculados a una orden de compra.
 exports.resumenPago = resumenPago;
+
+// Saldo de deudas abiertas por moneda y cantidad de vencidas, para el dashboard general
+// (documentos y cuotas de paneles, igual que la pantalla Cuentas por pagar).
+exports.saldoPorPagar = async () => {
+  const hoy = hoyLima();
+  const horizonte = new Date(`${sumarDias(hoy, HORIZONTE_CUOTAS_PANEL)}T23:59:59-05:00`);
+  const [cuentas, cuotas] = await Promise.all([
+    prisma.cuentaPorPagar.findMany({ where: { anulado: false }, include: INCLUDE_CUENTA }),
+    prisma.proveedorCuota.findMany({
+      where: { estado: "PENDIENTE", fechaCobro: { lte: horizonte }, proveedor: { activo: true } },
+      select: { monto: true, igv: true, fechaCobro: true, proveedor: { select: { estadoOverride: true } } },
+    }),
+  ]);
+  const saldo = {};
+  let vencidas = 0;
+  for (const c of cuentas) {
+    const pago = resumenPago(c, hoy);
+    if (!["PENDIENTE", "PARCIAL", "VENCIDO"].includes(pago.estado)) continue;
+    saldo[c.moneda] = r2((saldo[c.moneda] || 0) + pago.saldo);
+    if (pago.estado === "VENCIDO") vencidas += 1;
+  }
+  for (const q of cuotas) {
+    if (q.proveedor.estadoOverride === "SUSPENDIDO") continue;
+    saldo.PEN = r2((saldo.PEN || 0) + q.monto + q.igv);
+    if (q.fechaCobro && fechaLima(q.fechaCobro) < hoy) vencidas += 1;
+  }
+  return { saldo, vencidas };
+};

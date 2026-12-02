@@ -17,39 +17,42 @@ model Configuracion {
 }
 
 model Usuario {
-  id                          Int                  @id @default(autoincrement())
+  id                          Int                      @id @default(autoincrement())
   nombre                      String
   nombreComercial             String?
-  email                       String               @unique
+  email                       String                   @unique
   password                    String?
   role                        Rol
-  marca                       Marca                @default(ZAAZMAGO)
-  activo                      Boolean              @default(true)
-  activationToken             String?              @unique
+  marca                       Marca                    @default(ZAAZMAGO)
+  activo                      Boolean                  @default(true)
+  activationToken             String?                  @unique
   activationExpires           DateTime?
-  createdAt                   DateTime             @default(now())
+  createdAt                   DateTime                 @default(now())
   cliente                     Cliente?
+  empleado                    Empleado?
   cotizaciones                Cotizacion[]
   metas                       MetaMensual[]
-  solicitudesMargen           SolicitudMargen[]    @relation("SolicitudesCreadas")
-  solicitudesResueltas        SolicitudMargen[]    @relation("SolicitudesResueltas")
+  solicitudesMargen           SolicitudMargen[]        @relation("SolicitudesCreadas")
+  solicitudesResueltas        SolicitudMargen[]        @relation("SolicitudesResueltas")
   cotizacionLogs              CotizacionLog[]
-  metaLogs                    MetaMensualLog[]     @relation("MetaLogVendedor")
-  metaLogsCambios             MetaMensualLog[]     @relation("MetaLogAdmin")
-  logsComoSujeto              UsuarioLog[]         @relation("LogsDeUsuario")
-  logsRealizados              UsuarioLog[]         @relation("LogsRealizados")
+  metaLogs                    MetaMensualLog[]         @relation("MetaLogVendedor")
+  metaLogsCambios             MetaMensualLog[]         @relation("MetaLogAdmin")
+  logsComoSujeto              UsuarioLog[]             @relation("LogsDeUsuario")
+  logsRealizados              UsuarioLog[]             @relation("LogsRealizados")
   panelWidgets                PanelWidget[]
   movimientosAlmacen          MovimientoAlmacen[]
   ordenesAlmacen              OrdenAlmacen[]
-  ordenesCompraCreadas        OrdenCompra[]        @relation("OrdenCompraCreador")
-  ordenesCompraAprobadas      OrdenCompra[]        @relation("OrdenCompraAprobador")
-  proyectosComoGerente        Proyecto[]           @relation("ProyectoGerenteResponsable")
-  proyectosComoJefe           Proyecto[]           @relation("ProyectoJefeResponsable")
+  ordenesCompraCreadas        OrdenCompra[]            @relation("OrdenCompraCreador")
+  ordenesCompraAprobadas      OrdenCompra[]            @relation("OrdenCompraAprobador")
+  proyectosComoGerente        Proyecto[]               @relation("ProyectoGerenteResponsable")
+  proyectosComoJefe           Proyecto[]               @relation("ProyectoJefeResponsable")
   solicitudesAlmacenResueltas SolicitudAlmacen[]
   comprobantes                Comprobante[]
   pagosComprobante            PagoComprobante[]
   cuentasPorPagar             CuentaPorPagar[]
   pagosCuentaPorPagar         PagoCuentaPorPagar[]
+  detraccionesDepositadas     DetraccionPorDepositar[]
+  planillas                   Planilla[]
   adjuntosPago                AdjuntoPago[]
 }
 
@@ -177,24 +180,24 @@ model CotizacionLog {
 }
 
 model CotizacionItem {
-  id           Int                   @id @default(autoincrement())
-  cotizacionId Int
-  productoId   Int?
-  panelId      Int?
-  nombre       String?
-  cantidad     Float
-  medida       Float                 @default(1)
-  medidaAncho  Float?
-  medidaAlto   Float?
-  precio       Float
-  subtotal     Float
-  descripcion  String?
-  adicionales  CotizacionAdicional[]
-  cotizacion   Cotizacion            @relation(fields: [cotizacionId], references: [id])
-  producto     Producto?             @relation(fields: [productoId], references: [id])
-  panel        Panel?                @relation(fields: [panelId], references: [id])
+  id                Int                   @id @default(autoincrement())
+  cotizacionId      Int
+  productoId        Int?
+  panelId           Int?
+  nombre            String?
+  cantidad          Float
+  medida            Float                 @default(1)
+  medidaAncho       Float?
+  medidaAlto        Float?
+  precio            Float
+  subtotal          Float
+  descripcion       String?
+  adicionales       CotizacionAdicional[]
+  cotizacion        Cotizacion            @relation(fields: [cotizacionId], references: [id])
+  producto          Producto?             @relation(fields: [productoId], references: [id])
+  panel             Panel?                @relation(fields: [panelId], references: [id])
   servicioNetwiseId Int?
-  servicioNetwise   ServicioNetwise?   @relation(fields: [servicioNetwiseId], references: [id])
+  servicioNetwise   ServicioNetwise?      @relation(fields: [servicioNetwiseId], references: [id])
 }
 
 // Catálogo de servicios de Netwise (agencia digital): precio de venta directo,
@@ -808,67 +811,68 @@ model SerieComprobante {
 }
 
 model Comprobante {
-  id                    Int               @id @default(autoincrement())
-  tipo                  TipoComprobante
-  serie                 String
-  correlativo           Int
-  fechaEmision          DateTime          @default(now())
-  moneda                String            @default("PEN") // PEN | USD
-  tipoCambio            Float? // venta SUNAT del día de emisión (solo USD)
+  id                       Int                      @id @default(autoincrement())
+  tipo                     TipoComprobante
+  serie                    String
+  correlativo              Int
+  fechaEmision             DateTime                 @default(now())
+  moneda                   String                   @default("PEN") // PEN | USD
+  tipoCambio               Float? // venta SUNAT del día de emisión (solo USD)
   // Receptor (copiado al emitir: el comprobante no cambia si se edita el cliente)
-  clienteTipoDoc        String // catálogo 06: 6 RUC, 1 DNI, 0 sin documento
-  clienteNumDoc         String
-  clienteNombre         String
-  clienteDireccion      String?
-  valorVenta            Float // total sin IGV
-  igv                   Float
-  total                 Float
+  clienteTipoDoc           String // catálogo 06: 6 RUC, 1 DNI, 0 sin documento
+  clienteNumDoc            String
+  clienteNombre            String
+  clienteDireccion         String?
+  valorVenta               Float // total sin IGV
+  igv                      Float
+  total                    Float
   // Solo notas de crédito/débito: comprobante que modifica y motivo (catálogo 09 / 10)
-  referenciaId          Int?
-  referencia            Comprobante?      @relation("NotaCredito", fields: [referenciaId], references: [id])
-  notasCredito          Comprobante[]     @relation("NotaCredito")
-  motivoCodigo          String?
-  motivoDescripcion     String?
-  observacion           String?
+  referenciaId             Int?
+  referencia               Comprobante?             @relation("NotaCredito", fields: [referenciaId], references: [id])
+  notasCredito             Comprobante[]            @relation("NotaCredito")
+  motivoCodigo             String?
+  motivoDescripcion        String?
+  observacion              String?
   // Forma de pago (obligatoria en facturas): CONTADO, o CREDITO con cuotas [{ monto, fechaVencimiento }]
-  formaPago             String            @default("CONTADO")
-  cuotas                Json?
+  formaPago                String                   @default("CONTADO")
+  cuotas                   Json?
   // Detracción (SPOT): código de bien/servicio (catálogo 54), %, monto y cuenta del Banco de la Nación
-  detraccionCodigo      String?
-  detraccionPorcentaje  Float?
-  detraccionMonto       Float?
-  detraccionCuenta      String?
+  detraccionCodigo         String?
+  detraccionPorcentaje     Float?
+  detraccionMonto          Float?
+  detraccionCuenta         String?
   // El cliente es agente de retención (retiene 3% en facturas sin detracción > S/ 700)
-  agenteRetencion       Boolean           @default(false)
+  agenteRetencion          Boolean                  @default(false)
   // Cuentas de la empresa impresas en el comprobante (copia al emitir), como en Cotizacion
-  cuentasBancarias      Json?
+  cuentasBancarias         Json?
   // ERP: emitido por el PSE. EXTERNO: emitido fuera del ERP (portal SOL) y
   // registrado solo para cobrarlo; no tiene XML/CDR ni se envía a SUNAT.
-  origen                String            @default("ERP")
+  origen                   String                   @default("ERP")
   // Último recordatorio de pago enviado al cliente (Cuentas por cobrar)
-  recordatorioEnviadoAt DateTime?
+  recordatorioEnviadoAt    DateTime?
   // Último envío por correo al cliente
-  correoEnviadoA        String?
-  correoEnviadoAt       DateTime?
+  correoEnviadoA           String?
+  correoEnviadoAt          DateTime?
   // Última consulta de validez en SUNAT (vía Migo)
-  validacionSunat       Json?
-  validadoAt            DateTime?
-  estado                EstadoComprobante @default(PENDIENTE)
-  sunatCodigo           String?
-  sunatMensaje          String?
-  hash                  String?
-  xmlFirmado            String?
-  cdrXml                String?
-  cotizacionId          Int?
-  cotizacion            Cotizacion?       @relation(fields: [cotizacionId], references: [id])
-  clienteId             Int?
-  cliente               Cliente?          @relation(fields: [clienteId], references: [id])
-  usuarioId             Int
-  usuario               Usuario           @relation(fields: [usuarioId], references: [id])
-  items                 ComprobanteItem[]
-  pagos                 PagoComprobante[]
-  createdAt             DateTime          @default(now())
-  updatedAt             DateTime          @updatedAt
+  validacionSunat          Json?
+  validadoAt               DateTime?
+  estado                   EstadoComprobante        @default(PENDIENTE)
+  sunatCodigo              String?
+  sunatMensaje             String?
+  hash                     String?
+  xmlFirmado               String?
+  cdrXml                   String?
+  cotizacionId             Int?
+  cotizacion               Cotizacion?              @relation(fields: [cotizacionId], references: [id])
+  clienteId                Int?
+  cliente                  Cliente?                 @relation(fields: [clienteId], references: [id])
+  usuarioId                Int
+  usuario                  Usuario                  @relation(fields: [usuarioId], references: [id])
+  items                    ComprobanteItem[]
+  pagos                    PagoComprobante[]
+  detraccionesPorDepositar DetraccionPorDepositar[]
+  createdAt                DateTime                 @default(now())
+  updatedAt                DateTime                 @updatedAt
 
   @@unique([serie, correlativo])
   @@index([cotizacionId])
@@ -1113,22 +1117,25 @@ model AdjuntoPago {
 // Nación, billeteras). Saldo = saldoInicial a fechaSaldoInicial + cobros que
 // entraron − pagos que salieron desde esa fecha (no hay movimientos manuales).
 model CuentaFinanciera {
-  id                Int                  @id @default(autoincrement())
-  nombre            String
-  tipo              String               @default("BANCO") // BANCO | CAJA | DETRACCIONES | BILLETERA
-  banco             String?
-  numero            String?
-  cci               String?
-  moneda            String               @default("PEN") // PEN | USD
-  saldoInicial      Float                @default(0)
-  fechaSaldoInicial DateTime
-  orden             Int                  @default(0)
-  activo            Boolean              @default(true)
-  createdAt         DateTime             @default(now())
-  updatedAt         DateTime             @updatedAt
-  cobros            PagoComprobante[]
-  pagos             PagoCuentaPorPagar[]
-  cuotasPanel       ProveedorCuota[]
+  id                      Int                      @id @default(autoincrement())
+  nombre                  String
+  tipo                    String                   @default("BANCO") // BANCO | CAJA | DETRACCIONES | BILLETERA
+  banco                   String?
+  numero                  String?
+  cci                     String?
+  moneda                  String                   @default("PEN") // PEN | USD
+  saldoInicial            Float                    @default(0)
+  fechaSaldoInicial       DateTime
+  orden                   Int                      @default(0)
+  activo                  Boolean                  @default(true)
+  createdAt               DateTime                 @default(now())
+  updatedAt               DateTime                 @updatedAt
+  cobros                  PagoComprobante[]
+  pagos                   PagoCuentaPorPagar[]
+  cuotasPanel             ProveedorCuota[]
+  detraccionesDepositadas DetraccionPorDepositar[] @relation("DetraccionDestino")
+  detraccionesOrigen      DetraccionPorDepositar[] @relation("DetraccionOrigen")
+  planillas               Planilla[]
 }
 
 // ── Compras ───────────────────────────────────────────────────────────────
@@ -1205,4 +1212,119 @@ model OrdenCompraItem {
   @@index([ordenCompraId])
   @@index([itemAlmacenId])
   @@index([solicitudAlmacenId])
+}
+
+// ── Detracciones por depositar ─────────────────────────────────────────────
+// Detracción que la empresa debe depositar en el Banco de la Nación (5.º día
+// hábil del mes siguiente). origen: COBRO_TOTAL (el cliente pagó el 100%) |
+// DEPOSITO_CLIENTE (el cliente depositó la detracción y nos toca reenviarla).
+model DetraccionPorDepositar {
+  id                 Int               @id @default(autoincrement())
+  comprobanteId      Int
+  comprobante        Comprobante       @relation(fields: [comprobanteId], references: [id], onDelete: Cascade)
+  origen             String            @default("COBRO_TOTAL")
+  monto              Float
+  vencimiento        DateTime
+  estado             String            @default("PENDIENTE") // PENDIENTE | DEPOSITADA
+  depositadaAt       DateTime?
+  numeroOperacion    String?
+  // Traslado: sale de cuentaOrigen y entra a cuentaFinanciera (BN). Sin cuentaOrigen es
+  // un registro anterior, que solo salía de cuentaFinanciera.
+  cuentaOrigenId     Int?
+  cuentaOrigen       CuentaFinanciera? @relation("DetraccionOrigen", fields: [cuentaOrigenId], references: [id])
+  cuentaFinancieraId Int?
+  cuentaFinanciera   CuentaFinanciera? @relation("DetraccionDestino", fields: [cuentaFinancieraId], references: [id])
+  usuarioId          Int
+  usuario            Usuario           @relation(fields: [usuarioId], references: [id])
+  createdAt          DateTime          @default(now())
+
+  @@index([comprobanteId])
+  @@index([estado, vencimiento])
+}
+
+// ── Recursos humanos ────────────────────────────────────────────────────────
+// Ficha de cada trabajador. usuarioId: si el empleado es vendedor con acceso al ERP
+// (la comisión se calcula sobre lo cobrado por ese usuario).
+model Empleado {
+  id                 Int               @id @default(autoincrement())
+  dni                String            @unique
+  nombres            String
+  cargo              String?
+  sueldoBase         Float
+  asignacion         Float             @default(0)
+  fechaIngreso       String // aaaa-mm-dd
+  activo             Boolean           @default(true)
+  comisionPorcentaje Float             @default(0)
+  usuarioId          Int?              @unique
+  usuario            Usuario?          @relation(fields: [usuarioId], references: [id])
+  asistencias        AsistenciaDia[]
+  planillaDetalles   PlanillaDetalle[]
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+}
+
+// Marcación de un día: entrada y salida del reloj biométrico (HH:MM).
+model AsistenciaDia {
+  id              Int      @id @default(autoincrement())
+  empleadoId      Int
+  empleado        Empleado @relation(fields: [empleadoId], references: [id], onDelete: Cascade)
+  fecha           String // aaaa-mm-dd
+  entrada         String? // HH:MM
+  salida          String? // HH:MM
+  tardanzaMinutos Int      @default(0)
+  falta           Boolean  @default(false)
+  createdAt       DateTime @default(now())
+
+  @@unique([empleadoId, fecha])
+  @@index([fecha])
+}
+
+// Reglas de asistencia editables por el administrador (una sola fila).
+model ConfiguracionRRHH {
+  id                Int      @id @default(1)
+  horaEntrada       String   @default("08:00")
+  horaSalida        String   @default("17:00")
+  toleranciaMinutos Int      @default(10)
+  diasLaborables    String   @default("1,2,3,4,5") // 0 = domingo … 6 = sábado
+  updatedAt         DateTime @updatedAt
+}
+
+// ── Planilla mensual ────────────────────────────────────────────────────────
+// Una planilla por mes ("aaaa-mm"). ABIERTA: se recalcula. CERRADA: pasa al Libro Mayor.
+model Planilla {
+  id                 Int               @id @default(autoincrement())
+  periodo            String            @unique
+  estado             String            @default("ABIERTA") // ABIERTA | CERRADA
+  totalNeto          Float             @default(0)
+  totalComision      Float             @default(0)
+  cerradaAt          DateTime?
+  pagadaAt           DateTime?
+  numeroOperacion    String?
+  cuentaFinancieraId Int?
+  cuentaFinanciera   CuentaFinanciera? @relation(fields: [cuentaFinancieraId], references: [id])
+  usuarioId          Int
+  usuario            Usuario           @relation(fields: [usuarioId], references: [id])
+  detalles           PlanillaDetalle[]
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+}
+
+model PlanillaDetalle {
+  id                Int      @id @default(autoincrement())
+  planillaId        Int
+  planilla          Planilla @relation(fields: [planillaId], references: [id], onDelete: Cascade)
+  empleadoId        Int
+  empleado          Empleado @relation(fields: [empleadoId], references: [id])
+  sueldoBase        Float
+  asignacion        Float    @default(0)
+  diasFalta         Int      @default(0)
+  faltasDescuento   Float    @default(0)
+  tardanzaMinutos   Int      @default(0)
+  tardanzaDescuento Float    @default(0)
+  comision          Float    @default(0)
+  cobradoPeriodo    Float    @default(0)
+  otrosDescuentos   Float    @default(0)
+  neto              Float    @default(0)
+
+  @@unique([planillaId, empleadoId])
 }

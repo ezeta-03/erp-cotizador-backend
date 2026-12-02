@@ -4,7 +4,8 @@ const { emisor, series, detraccion, RETENCION_PORCENTAJE, validarConfiguracion }
 const { nombreArchivo, numeroDocumento, CODIGO_TIPO } = require("../services/sunat/ubl");
 const { emitir, siguienteCorrelativo, r2 } = require("../services/facturacion.service");
 const migo = require("../services/migo.client");
-const { resumenCobro, TIPOS_PAGO, MEDIOS_PAGO, MOTIVOS_NC_TOTAL, TOLERANCIA } = require("../services/cobros.service");
+const { resumenCobro, maximoDetraccion, TIPOS_PAGO, MEDIOS_PAGO, MOTIVOS_NC_TOTAL, TOLERANCIA } = require("../services/cobros.service");
+const { sincronizarDetracciones } = require("../services/detracciones.service");
 const { enviarComprobantePorCorreo } = require("../services/correoComprobante.service");
 const { htmlAPdf } = require("../services/pdf.service");
 const comprobantePdfTemplate = require("../templates/comprobantePdf.template");
@@ -88,7 +89,7 @@ const sinArchivos = ({ xmlFirmado, cdrXml, ...resto }) => ({
 // Documento de identidad del receptor según el catálogo 06.
 function documentoCliente(documento) {
   const doc = String(documento || "").trim();
-  if (/^(10|15|17|20)\d{9}$/.test(doc)) return { tipo: "6", numero: doc };
+  if (/^(10|15|16|17|20)\d{9}$/.test(doc)) return { tipo: "6", numero: doc };
   if (/^\d{8}$/.test(doc)) return { tipo: "1", numero: doc };
   return null;
 }
@@ -126,7 +127,8 @@ function prepararLineas(items) {
     if (!(cantidad > 0)) throw new ErrorValidacion(`Ítem ${i + 1}: la cantidad debe ser mayor a 0`);
     if (!(valorUnitario > 0)) throw new ErrorValidacion(`Ítem ${i + 1}: el valor unitario debe ser mayor a 0`);
     const unidad = UNIDADES.includes(it.unidad) ? it.unidad : "NIU";
-    const valorVenta = it.valorVenta !== undefined ? r2(it.valorVenta) : r2(cantidad * valorUnitario);
+    // Siempre cantidad × valor unitario: un importe distinto enviado desde fuera lo rechaza SUNAT.
+    const valorVenta = r2(cantidad * valorUnitario);
     return {
       orden: i + 1, descripcion: descripcion.slice(0, 500), unidad, cantidad, valorUnitario,
       valorVenta, igv: r2(valorVenta * IGV_RATE), afectacionIgv: "10",
@@ -248,6 +250,11 @@ async function crearYEmitir(datos, extra) {
   const { items, ...cabecera } = datos;
   const serie = series[datos.tipo];
   const comprobante = await prisma.$transaction(async (tx) => {
+    // Bloquea la cotización y vuelve a comprobar: dos emisiones a la vez no la facturan dos veces.
+    if (extra.cotizacionId) {
+      await tx.$queryRaw`SELECT id FROM "Cotizacion" WHERE id = ${extra.cotizacionId} FOR UPDATE`;
+      await exigirSinComprobante(extra.cotizacionId, tx);
+    }
     const correlativo = await siguienteCorrelativo(tx, serie, datos.tipo);
     return tx.comprobante.create({
       data: { ...cabecera, ...extra, serie, correlativo, items: { create: items } },
@@ -308,18 +315,36 @@ function descripcionItem(it, reservas) {
   return partes.join(" - ");
 }
 
-function itemsDesdeCotizacion(cot) {
+// La cotización está en soles; para facturarla en dólares cada precio se divide
+// entre el tipo de cambio del día.
+function itemsDesdeCotizacion(cot, tipoCambio = null) {
   return cot.items.map((it) => ({
     cantidad: it.cantidad,
     unidad: it.panelId ? "ZZ" : "NIU",
     descripcion: descripcionItem(it, cot.reservas),
-    valorUnitario: it.precio,
+    valorUnitario: tipoCambio ? Number((it.precio / tipoCambio).toFixed(4)) : it.precio,
   }));
 }
 
 // Cotización lista para facturar: aprobada (o facturada sin comprobante
 // vigente) y sin otro comprobante vigente. Uno rechazado no cuenta, y uno
 // anulado con nota de crédito aceptada tampoco.
+async function exigirSinComprobante(cotizacionId, db = prisma) {
+  const vigente = await db.comprobante.findFirst({
+    where: {
+      cotizacionId,
+      tipo: { in: ["FACTURA", "BOLETA"] },
+      estado: { not: "RECHAZADO" },
+      notasCredito: { none: { estado: "ACEPTADO", tipo: "NOTA_CREDITO", motivoCodigo: { in: MOTIVOS_NC_TOTAL } } },
+    },
+  });
+  if (vigente) {
+    throw new ErrorValidacion(
+      `La cotización ya tiene el comprobante ${numeroDocumento(vigente.serie, vigente.correlativo)} (${vigente.estado})`, 409
+    );
+  }
+}
+
 async function cargarCotizacionFacturable(cotizacionId) {
   const cot = await prisma.cotizacion.findUnique({
     where: { id: cotizacionId },
@@ -338,19 +363,7 @@ async function cargarCotizacionFacturable(cotizacionId) {
   }
   if (cot.items.length === 0) throw new ErrorValidacion("La cotización no tiene ítems");
 
-  const vigente = await prisma.comprobante.findFirst({
-    where: {
-      cotizacionId,
-      tipo: { in: ["FACTURA", "BOLETA"] },
-      estado: { not: "RECHAZADO" },
-      notasCredito: { none: { estado: "ACEPTADO", tipo: "NOTA_CREDITO", motivoCodigo: { in: MOTIVOS_NC_TOTAL } } },
-    },
-  });
-  if (vigente) {
-    throw new ErrorValidacion(
-      `La cotización ya tiene el comprobante ${numeroDocumento(vigente.serie, vigente.correlativo)} (${vigente.estado})`, 409
-    );
-  }
+  await exigirSinComprobante(cotizacionId);
   return cot;
 }
 
@@ -401,15 +414,16 @@ exports.emitirDesdeCotizacion = async (req, res) => {
     const cotizacionId = Number(req.body.cotizacionId);
     const cot = await cargarCotizacionFacturable(cotizacionId);
     const moneda = req.body.moneda || "PEN";
+    const tipoCambio = await tipoCambioDelDia(moneda);
     const datos = await marcarRetencion(prepararComprobante({
       tipo: req.body.tipo,
       formaPago: req.body.formaPago,
       cuotas: req.body.cuotas,
       detraccion: req.body.detraccion,
       moneda,
-      tipoCambio: await tipoCambioDelDia(moneda),
+      tipoCambio,
       cliente: { numDoc: cot.cliente.documento, nombre: cot.cliente.nombreComercial, direccion: cot.cliente.direccion },
-      items: itemsDesdeCotizacion(cot),
+      items: itemsDesdeCotizacion(cot, tipoCambio),
     }));
 
     const emitido = await crearYEmitir(datos, {
@@ -592,6 +606,12 @@ exports.emitirNota = (tipoNota) => async (req, res) => {
     const sufijo = ref.tipo === "FACTURA" ? "FACTURA" : "BOLETA";
     const serie = series[`${tipoNota}_${sufijo}`];
     const nota = await prisma.$transaction(async (tx) => {
+      // Bloquea el comprobante: si otra nota entró mientras se validaba, hay que revisar de nuevo.
+      await tx.$queryRaw`SELECT id FROM "Comprobante" WHERE id = ${referenciaId} FOR UPDATE`;
+      const notasAhora = await tx.comprobante.count({ where: { referenciaId, estado: { not: "RECHAZADO" } } });
+      if (notasAhora !== ref.notasCredito.length) {
+        throw new ErrorValidacion("Se acaba de emitir otra nota sobre este comprobante: actualiza la página y revisa el saldo", 409);
+      }
       const correlativo = await siguienteCorrelativo(tx, serie, tipoNota);
       return tx.comprobante.create({
         data: {
@@ -609,7 +629,10 @@ exports.emitirNota = (tipoNota) => async (req, res) => {
       });
     });
 
-    res.status(201).json(sinArchivos(await emitir(nota.id)));
+    const emitida = sinArchivos(await emitir(nota.id));
+    // Una nota aceptada cambia lo que corresponde detraer.
+    if (emitida.estado === "ACEPTADO") await sincronizarDetracciones(referenciaId, req.user.id);
+    res.status(201).json(emitida);
   } catch (error) {
     responderError(res, error, "emitiendo nota");
   }
@@ -622,15 +645,20 @@ exports.reenviar = async (req, res) => {
   try {
     if (configIncompleta(res)) return;
     const id = Number(req.params.id);
-    const c = await prisma.comprobante.findUnique({ where: { id }, select: { estado: true } });
+    const c = await prisma.comprobante.findUnique({ where: { id }, select: { estado: true, tipo: true, cotizacionId: true, referenciaId: true } });
     if (!c) return res.status(404).json({ message: "Comprobante no encontrado" });
     if (!["ERROR", "PENDIENTE"].includes(c.estado)) {
       return res.status(400).json({ message: `No se puede reenviar un comprobante ${c.estado}` });
     }
-    res.json(sinArchivos(await emitir(id)));
+    const emitido = sinArchivos(await emitir(id));
+    // Mismos efectos que si SUNAT lo hubiera aceptado al primer intento.
+    if (emitido.estado === "ACEPTADO") {
+      if (c.cotizacionId && ["FACTURA", "BOLETA"].includes(c.tipo)) await marcarCotizacionFacturada(c.cotizacionId, req.user.id, emitido);
+      if (c.referenciaId) await sincronizarDetracciones(c.referenciaId, req.user.id);
+    }
+    res.json(emitido);
   } catch (error) {
-    console.error("❌ Error reenviando comprobante:", error);
-    res.status(500).json({ message: "Error reenviando comprobante", error: error.message });
+    responderError(res, error, "reenviando comprobante");
   }
 };
 
@@ -648,7 +676,9 @@ exports.listar = async (req, res) => {
       },
       select: SELECT_CON_COBRO,
       orderBy: { id: "desc" },
-      take: 200,
+      // La pantalla usa la lista para sumar lo pendiente y saber qué cotizaciones ya se facturaron:
+      // con un tope bajo, los comprobantes antiguos desaparecían de esos cálculos.
+      take: 5000,
     });
     // Qué filas tienen XML/CDR, sin cargar su contenido (decenas de KB por fila).
     const ids = comprobantes.map((c) => c.id);
@@ -759,11 +789,17 @@ exports.registrarPago = async (req, res) => {
 
     // Cobro y retención descuentan del saldo del cliente (moneda del comprobante);
     // la detracción, de lo que falta depositar (siempre en soles).
-    const pendiente = tipo === "DETRACCION" ? cobro.saldoDetraccion : cobro.saldo;
+    // Si el cliente nos paga el 100 % (incluida la detracción), el cobro puede completar exactamente
+    // el total: la detracción la depositamos nosotros (ver detracciones.service). Un monto intermedio
+    // no se acepta porque no se sabría a qué corresponde.
+    const pendiente = tipo === "DETRACCION" ? maximoDetraccion(cobro.detraccion, cobro.detraccionPagada) : cobro.saldo;
+    const completaTotal = tipo === "COBRO" && cobro.faltaTotal !== null && Math.abs(monto - cobro.faltaTotal) <= TOLERANCIA;
     const sim = tipo === "DETRACCION" ? "S/" : simbolo(c.moneda);
-    if (monto > pendiente + TOLERANCIA) {
+    if (cobro.pagoTotal) throw new ErrorValidacion("El cliente ya pagó el total: la detracción se registra en Detracciones por depositar");
+    if (monto > pendiente + TOLERANCIA && !completaTotal) {
       throw new ErrorValidacion(
         `El monto supera lo pendiente${tipo === "DETRACCION" ? " de detracción" : ""}: ${sim} ${pendiente.toFixed(2)}`
+        + (tipo === "COBRO" && cobro.faltaTotal !== null ? `. Si el cliente pagó también la detracción, registra el total: ${sim} ${cobro.faltaTotal.toFixed(2)}` : "")
       );
     }
 
@@ -777,20 +813,28 @@ exports.registrarPago = async (req, res) => {
     // si el pago no llega a guardarse, se borra del bucket.
     const adjuntos = await almacenamiento.subirTodos(`cobros/${id}`, req.files);
     try {
-      await prisma.pagoComprobante.create({
-        data: {
-          comprobanteId: id, tipo, monto, medio, ...enCuenta,
-          fecha: new Date(`${fecha}T12:00:00-05:00`),
-          numeroOperacion: req.body.numeroOperacion ? String(req.body.numeroOperacion).trim().slice(0, 60) || null : null,
-          nota: req.body.nota ? String(req.body.nota).trim().slice(0, 300) || null : null,
-          usuarioId: req.user.id,
-          ...(adjuntos.length && { adjuntos: { create: adjuntos.map((a) => ({ ...a, usuarioId: req.user.id })) } }),
-        },
+      await prisma.$transaction(async (tx) => {
+        // Bloquea el comprobante: un doble clic no registra el mismo cobro dos veces.
+        await tx.$queryRaw`SELECT id FROM "Comprobante" WHERE id = ${id} FOR UPDATE`;
+        if ((await tx.pagoComprobante.count({ where: { comprobanteId: id } })) !== c.pagos.length) {
+          throw new ErrorValidacion("Se acaba de registrar otro pago de este comprobante: revisa el saldo antes de continuar", 409);
+        }
+        await tx.pagoComprobante.create({
+          data: {
+            comprobanteId: id, tipo, monto, medio, ...enCuenta,
+            fecha: new Date(`${fecha}T12:00:00-05:00`),
+            numeroOperacion: req.body.numeroOperacion ? String(req.body.numeroOperacion).trim().slice(0, 60) || null : null,
+            nota: req.body.nota ? String(req.body.nota).trim().slice(0, 300) || null : null,
+            usuarioId: req.user.id,
+            ...(adjuntos.length && { adjuntos: { create: adjuntos.map((a) => ({ ...a, usuarioId: req.user.id })) } }),
+          },
+        });
       });
     } catch (error) {
       await almacenamiento.borrar(adjuntos.map((a) => a.ruta));
       throw error;
     }
+    await sincronizarDetracciones(id, req.user.id);
     res.status(201).json(respuestaPagos(await cargarConPagos(id)));
   } catch (error) {
     responderError(res, error, "registrando pago");
@@ -805,6 +849,7 @@ exports.eliminarPago = async (req, res) => {
     const { count } = await prisma.pagoComprobante.deleteMany({ where });
     if (count === 0) return res.status(404).json({ message: "Pago no encontrado" });
     await almacenamiento.borrar(adjuntos.map((a) => a.ruta));
+    await sincronizarDetracciones(id, req.user.id);
     res.json(respuestaPagos(await cargarConPagos(id)));
   } catch (error) {
     responderError(res, error, "eliminando pago");
@@ -949,14 +994,18 @@ const XLSX = require("xlsx");
 const SERIES_ERP = new Set(Object.values(series));
 
 // Fecha aaaa-mm-dd desde "dd/mm/aaaa", "aaaa-mm-dd" o una fecha de Excel.
+const fechaReal = (iso) => {
+  const d = new Date(`${iso}T12:00:00Z`);
+  return !isNaN(d) && d.toISOString().slice(0, 10) === iso ? iso : null; // descarta 31/02, mes 13…
+};
 function leerFecha(valor) {
   if (valor instanceof Date && !isNaN(valor)) return valor.toISOString().slice(0, 10);
   if (typeof valor === "number") return XLSX.SSF.format("yyyy-mm-dd", valor);
   const t = String(valor ?? "").trim();
   let m = t.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
-  if (m) return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  if (m) return fechaReal(`${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`);
   m = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
+  return m ? fechaReal(`${m[1]}-${m[2]}-${m[3]}`) : null;
 }
 
 // Valida un comprobante externo y devuelve { datos, cobrado, numero } listo para crear.
@@ -990,7 +1039,9 @@ async function prepararExterno(body) {
   if (!nombre) throw new ErrorValidacion("Falta el nombre o razón social del cliente");
 
   const valorVenta = r2(total / (1 + IGV_RATE));
-  const pct = Number(body.detraccionPorcentaje) || 0;
+  // Excel guarda una celda "12%" como 0.12: se interpreta como 12.
+  const pctLeido = Number(String(body.detraccionPorcentaje ?? "").replace("%", "").replace(",", ".")) || 0;
+  const pct = pctLeido > 0 && pctLeido < 1 ? r2(pctLeido * 100) : pctLeido;
   if (pct < 0 || pct > 100) throw new ErrorValidacion("El % de detracción no es válido");
   const enSoles = moneda === "PEN" ? total : r2(total * tipoCambio);
   const detraccionMonto = pct > 0 ? r2(enSoles * pct / 100) : null;
@@ -1059,7 +1110,7 @@ async function crearExterno({ datos, cobrado, numero }, { usuarioId, cotizacion 
         items: { create: items },
         ...(cobrado > 0 && {
           pagos: {
-            create: { tipo: "COBRO", monto: cobrado, medio: "OTRO", fecha: new Date(), nota: "Cobrado antes de registrarlo en el ERP", usuarioId },
+            create: { tipo: "COBRO", monto: cobrado, medio: "OTRO", fecha: datos.fechaEmision, nota: "Cobrado antes de registrarlo en el ERP", usuarioId },
           },
         }),
       },
@@ -1152,8 +1203,13 @@ exports.importarExternos = async (req, res) => {
         }
         resultado.push({ fila, numero: preparado.numero, estado: "OK", mensaje: simular ? "Listo para importar" : "Importado" });
       } catch (error) {
-        if (!(error instanceof ErrorValidacion) && !(error instanceof migo.ErrorMigo)) throw error;
-        resultado.push({ fila, numero: [f["Serie"], f["Numero"]].filter(Boolean).join("-"), estado: "ERROR", mensaje: error.message });
+        // Una fila con un error inesperado no debe cortar la importación a la mitad.
+        const conocido = error instanceof ErrorValidacion || error instanceof migo.ErrorMigo;
+        if (!conocido) console.error(`❌ Error importando fila ${fila}:`, error);
+        resultado.push({
+          fila, numero: [f["Serie"], f["Numero"]].filter(Boolean).join("-"), estado: "ERROR",
+          mensaje: conocido ? error.message : "No se pudo importar esta fila: revisa sus datos",
+        });
       }
     }
     res.json({ filas: resultado, importados, simulado: simular });

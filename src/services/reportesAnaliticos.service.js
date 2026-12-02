@@ -4,17 +4,21 @@
 //  - ventas-documentos: facturas, boletas y notas por mes, crédito vs contado.
 //  - precios-proveedores: cómo cambió el precio de cada ítem comprado a cada proveedor.
 //  - compras-clientes: qué compraron los clientes (líneas de sus facturas y boletas).
-//  - mejores-vendedores: facturado por usuario que emitió el documento.
+//  - mejores-vendedores: facturado por el usuario de la cotización (o quien emitió, si no hubo).
 //  - mejores-compradores: órdenes de compra por usuario que las creó.
 // Solo Zaazmago en ventas (se excluyen los comprobantes de cotizaciones Netwise).
 const prisma = require("../config/prisma");
-const { r2 } = require("./cobros.service");
+const { r2, MOTIVOS_NC_TOTAL } = require("./cobros.service");
 
 const inicioDia = (f) => new Date(`${f}T00:00:00-05:00`);
 const finDia = (f) => new Date(`${f}T23:59:59.999-05:00`);
 const rangoDe = (desde, hasta) => ({ gte: inicioDia(desde), lte: finDia(hasta) });
 const SOLO_ZAAZMAGO = { OR: [{ cotizacionId: null }, { cotizacion: { marca: "ZAAZMAGO" } }] };
 const TIPOS_VENTA = ["FACTURA", "BOLETA"];
+// Descarta los comprobantes anulados con una nota de crédito total aceptada.
+const SIN_ANULAR = {
+  notasCredito: { none: { estado: "ACEPTADO", tipo: "NOTA_CREDITO", motivoCodigo: { in: MOTIVOS_NC_TOTAL } } },
+};
 const MESES = ["Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Set", "Oct", "Nov", "Dic"];
 const etiquetaMes = (ym) => `${MESES[Number(ym.slice(5, 7)) - 1]} ${ym.slice(2, 4)}`;
 const mesDe = (fecha) => fecha.toLocaleDateString("en-CA", { timeZone: "America/Lima" }).slice(0, 7);
@@ -126,7 +130,7 @@ async function preciosProveedores(desde, hasta) {
 // ── 3. Qué compraron los clientes ──────────────────────────────────────
 async function comprasClientes(desde, hasta) {
   const lineas = await prisma.comprobanteItem.findMany({
-    where: { comprobante: { tipo: { in: TIPOS_VENTA }, estado: "ACEPTADO", fechaEmision: rangoDe(desde, hasta), ...SOLO_ZAAZMAGO } },
+    where: { comprobante: { tipo: { in: TIPOS_VENTA }, estado: "ACEPTADO", fechaEmision: rangoDe(desde, hasta), ...SOLO_ZAAZMAGO, ...SIN_ANULAR } },
     select: {
       descripcion: true, valorVenta: true,
       comprobante: { select: { id: true, clienteNombre: true, clienteNumDoc: true, moneda: true, tipoCambio: true } },
@@ -169,12 +173,16 @@ async function comprasClientes(desde, hasta) {
 // ── 4. Mejores vendedores (equipo de venta) ───────────────────────────
 async function mejoresVendedores(desde, hasta) {
   const docs = await prisma.comprobante.findMany({
-    where: { tipo: { in: TIPOS_VENTA }, estado: "ACEPTADO", fechaEmision: rangoDe(desde, hasta), ...SOLO_ZAAZMAGO },
-    select: { total: true, moneda: true, tipoCambio: true, usuario: { select: { nombre: true } } },
+    where: { tipo: { in: TIPOS_VENTA }, estado: "ACEPTADO", fechaEmision: rangoDe(desde, hasta), ...SOLO_ZAAZMAGO, ...SIN_ANULAR },
+    select: {
+      total: true, moneda: true, tipoCambio: true, usuario: { select: { nombre: true } },
+      cotizacion: { select: { usuario: { select: { nombre: true } } } },
+    },
   });
-  return ranking(docs.map((d) => ({ persona: d.usuario.nombre, monto: enSoles(d.total, d.moneda, d.tipoCambio) })), {
+  // Vende quien hizo la cotización; quien emite la factura (Admin o Contable) solo cuenta si no hubo cotización.
+  return ranking(docs.map((d) => ({ persona: d.cotizacion?.usuario.nombre ?? d.usuario.nombre, monto: enSoles(d.total, d.moneda, d.tipoCambio) })), {
     titulo: "Mejores vendedores",
-    subtitulo: "Facturado por usuario que emitió los documentos, en soles",
+    subtitulo: "Facturado por quien hizo la cotización (o quien emitió, si no hubo), sin anulados, en soles",
     etiquetaOperaciones: "Documentos",
     etiquetaMonto: "Facturado",
     grafico: "Facturado por vendedor",
@@ -245,6 +253,51 @@ async function recaudo(desde, hasta) {
   };
 }
 
+// ── 6. Productos o servicios más vendidos ─────────────────────────────
+// Agrupa las líneas de facturas y boletas aceptadas por descripción del ítem.
+// Montos sin IGV, en soles. No descuenta notas de crédito (ver subtítulo).
+async function productosMasVendidos(desde, hasta) {
+  const docs = await prisma.comprobante.findMany({
+    where: { tipo: { in: TIPOS_VENTA }, estado: "ACEPTADO", fechaEmision: rangoDe(desde, hasta), ...SOLO_ZAAZMAGO, ...SIN_ANULAR },
+    select: { id: true, moneda: true, tipoCambio: true, items: { select: { descripcion: true, cantidad: true, valorVenta: true } } },
+  });
+  const grupos = new Map();
+  for (const d of docs) {
+    for (const it of d.items) {
+      const clave = String(it.descripcion || "Sin descripción").trim().replace(/\s+/g, " ").toUpperCase();
+      const g = grupos.get(clave) || { producto: it.descripcion || "Sin descripción", cantidad: 0, comprobantes: new Set(), monto: 0 };
+      g.cantidad += it.cantidad || 0;
+      g.comprobantes.add(d.id);
+      g.monto += enSoles(it.valorVenta || 0, d.moneda, d.tipoCambio);
+      grupos.set(clave, g);
+    }
+  }
+  const total = r2([...grupos.values()].reduce((a, g) => a + g.monto, 0));
+  const filas = [...grupos.values()]
+    .map((g) => ({
+      producto: g.producto,
+      cantidad: r2(g.cantidad),
+      comprobantes: g.comprobantes.size,
+      monto: r2(g.monto),
+      participacion: total ? r2((g.monto / total) * 100) : 0,
+    }))
+    .sort((a, b) => b.monto - a.monto)
+    .slice(0, 30);
+  return {
+    titulo: "Productos o servicios más vendidos",
+    subtitulo: "Líneas de facturas y boletas aceptadas, sin IGV, en soles. Top 30. Sin anulados; no descuenta notas de crédito parciales.",
+    columnas: [
+      { clave: "producto", titulo: "Producto o servicio", formato: "texto" },
+      { clave: "cantidad", titulo: "Cantidad", formato: "entero", total: true },
+      { clave: "comprobantes", titulo: "Documentos", formato: "entero" },
+      { clave: "monto", titulo: "Vendido", formato: "moneda", total: true },
+      { clave: "participacion", titulo: "Participación %", formato: "porcentaje" },
+    ],
+    filas,
+    grafico: { etiqueta: "producto", valor: "monto", titulo: "Vendido por producto o servicio" },
+  };
+}
+
 const TIPOS = {
   recaudo,
   "ventas-documentos": ventasDocumentos,
@@ -252,6 +305,7 @@ const TIPOS = {
   "compras-clientes": comprasClientes,
   "mejores-vendedores": mejoresVendedores,
   "mejores-compradores": mejoresCompradores,
+  "productos-mas-vendidos": productosMasVendidos,
 };
 
 module.exports = { TIPOS };
