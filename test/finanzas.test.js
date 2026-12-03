@@ -243,3 +243,11 @@ test("XML: textos sin saltos de línea y cantidades sin restos de coma flotante"
   assert.match(xml, />0\.3<\/cbc:InvoicedQuantity>/);
   assert.match(xml, /A &amp; B/);
 });
+
+test("detracción: se redondea al sol hacia arriba, sin subir los montos exactos", () => {
+  const { redondearDetraccion } = require("../src/services/cobros.service");
+  assert.equal(redondearDetraccion(1180 * 12 / 100), 142); // 141.60 → 142
+  assert.equal(redondearDetraccion(141.01), 142);
+  assert.equal(redondearDetraccion(1000 * 12 / 100), 120); // 120.00 exacto
+  assert.equal(redondearDetraccion(0.1 * 3 * 400), 120); // 120.00000000000001 por coma flotante
+});

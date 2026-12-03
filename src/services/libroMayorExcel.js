@@ -138,8 +138,8 @@ async function libroMayorExcel(m, { empresa, ruc }) {
   ]);
   const nota = rs.getCell(9, 1);
   nota.value = ventas
-    ? `Margen bruto ${(((ventas - m.totales.COSTO_VENTA.periodo) / ventas) * 100).toFixed(1)}% · Margen neto ${((m.resultadoPeriodo / ventas) * 100).toFixed(1)}% · Ventas y gastos en soles, base sin IGV`
-    : "Ventas y gastos en soles, base sin IGV";
+    ? `Margen bruto ${(((ventas - m.totales.COSTO_VENTA.periodo) / ventas) * 100).toFixed(1)}% · Margen neto ${((m.resultadoPeriodo / ventas) * 100).toFixed(1)}% · Ventas y gastos en soles, base sin IGV (boletas de proveedor con IGV)`
+    : "Ventas y gastos en soles, base sin IGV (boletas de proveedor con IGV)";
   nota.font = { size: 9, italic: true, color: { argb: argb(colores.texto3) } };
   rs.mergeCells(9, 1, 9, 8);
 
@@ -180,7 +180,7 @@ async function libroMayorExcel(m, { empresa, ruc }) {
       rs.mergeCells(g, 1, g, 3);
     });
     const nl = rs.getCell(g + 1, 1);
-    nl.value = "Gasto del periodo (base sin IGV) repartido según los % de cada proveedor.";
+    nl.value = "Gasto del periodo (base sin IGV; boletas con IGV) repartido según los % de cada proveedor.";
     nl.font = { size: 9, italic: true, color: { argb: argb(colores.texto3) } };
   }
 

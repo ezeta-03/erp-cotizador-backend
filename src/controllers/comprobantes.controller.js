@@ -4,7 +4,7 @@ const { emisor, series, detraccion, RETENCION_PORCENTAJE, validarConfiguracion }
 const { nombreArchivo, numeroDocumento, CODIGO_TIPO } = require("../services/sunat/ubl");
 const { emitir, siguienteCorrelativo, r2 } = require("../services/facturacion.service");
 const migo = require("../services/migo.client");
-const { resumenCobro, maximoDetraccion, TIPOS_PAGO, MEDIOS_PAGO, MOTIVOS_NC_TOTAL, TOLERANCIA } = require("../services/cobros.service");
+const { resumenCobro, redondearDetraccion, maximoDetraccion, TIPOS_PAGO, MEDIOS_PAGO, MOTIVOS_NC_TOTAL, TOLERANCIA } = require("../services/cobros.service");
 const { sincronizarDetracciones } = require("../services/detracciones.service");
 const { enviarComprobantePorCorreo } = require("../services/correoComprobante.service");
 const { htmlAPdf } = require("../services/pdf.service");
@@ -187,7 +187,7 @@ function prepararComprobante({ tipo, cliente, items, formaPago = "CONTADO", cuot
     datosDetraccion = {
       detraccionCodigo: codigo,
       detraccionPorcentaje: porcentaje,
-      detraccionMonto: r2(enSoles(total) * porcentaje / 100), // siempre en soles
+      detraccionMonto: redondearDetraccion(enSoles(total) * porcentaje / 100), // en soles, al sol hacia arriba
       detraccionCuenta: detraccion.cuenta,
     };
   }
@@ -1044,8 +1044,8 @@ async function prepararExterno(body) {
   const pct = pctLeido > 0 && pctLeido < 1 ? r2(pctLeido * 100) : pctLeido;
   if (pct < 0 || pct > 100) throw new ErrorValidacion("El % de detracción no es válido");
   const enSoles = moneda === "PEN" ? total : r2(total * tipoCambio);
-  const detraccionMonto = pct > 0 ? r2(enSoles * pct / 100) : null;
-  const neto = r2(total - (pct > 0 ? r2(total * pct / 100) : 0));
+  const detraccionMonto = pct > 0 ? redondearDetraccion(enSoles * pct / 100) : null;
+  const neto = r2(total - (pct > 0 ? (moneda === "PEN" ? detraccionMonto : r2(total * pct / 100)) : 0));
 
   // Crédito: cuotas explícitas o una sola a N días; las fechas pueden ser pasadas.
   const formaPago = tipo === "FACTURA" && String(body.formaPago || "").toUpperCase() === "CREDITO" ? "CREDITO" : "CONTADO";

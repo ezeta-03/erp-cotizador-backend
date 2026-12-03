@@ -21,6 +21,8 @@ const detraccionEnMoneda = (c) =>
 // El Banco de la Nación recibe la detracción sin céntimos: un depósito redondeado al
 // sol (hasta S/ 0.50 de diferencia) cubre toda la detracción.
 const REDONDEO_DETRACCION = 0.5;
+// Monto de la detracción en soles: siempre redondeado al sol hacia arriba (criterio del contador).
+const redondearDetraccion = (n) => Math.ceil(r2(n) - 0.000001);
 const detraccionCubierta = (monto, pagada) => pagada > 0 && Math.abs(monto - pagada) <= REDONDEO_DETRACCION + TOLERANCIA;
 const saldoDeDetraccion = (monto, pagada) => (detraccionCubierta(monto, pagada) ? 0 : r2(Math.max(monto - pagada, 0)));
 // Máximo que se puede registrar como depósito: lo pendiente, o redondeado hacia arriba.
@@ -77,4 +79,4 @@ function resumenCobro(c, pagos, notas = []) {
   };
 }
 
-module.exports = { resumenCobro, saldoDeDetraccion, maximoDetraccion, REDONDEO_DETRACCION, TIPOS_PAGO, MEDIOS_PAGO, MOTIVOS_NC_TOTAL, TOLERANCIA, hoyLima, r2 };
+module.exports = { resumenCobro, redondearDetraccion, saldoDeDetraccion, maximoDetraccion, REDONDEO_DETRACCION, TIPOS_PAGO, MEDIOS_PAGO, MOTIVOS_NC_TOTAL, TOLERANCIA, hoyLima, r2 };

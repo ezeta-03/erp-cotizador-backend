@@ -17,6 +17,9 @@ const REQUIEREN_RUC = ["FACTURA", "RECIBO_HONORARIOS", "NOTA_DEBITO"];
 const TIPOS_DOC_IDENTIDAD = ["RUC", "DNI", "NINGUNO"];
 const TIPOS_PROVEEDOR = ["PRODUCTO", "SERVICIO"];
 const GRUPOS_GASTO = ["COSTO_VENTA", "GASTO_OPERATIVO"];
+// Costo de venta o gasto operativo: lo decide la categoría del documento (como en el Libro Mayor);
+// sin categoría, la casilla «Afecta la comercialización» del proveedor.
+const esCostoDeVenta = (c) => (c.categoriaGasto?.grupo ? c.categoriaGasto.grupo === "COSTO_VENTA" : !!c.proveedor?.afectaComercializacion);
 const TIPOS_PAGO = ["PAGO", "DETRACCION"];
 const MONEDAS = ["PEN", "USD"];
 // Cuotas de paneles que entran a la cartera: vencidas o que vencen en estos días.
@@ -876,7 +879,7 @@ exports.resumen = async (req, res) => {
         origen: "DOCUMENTO", id: c.id,
         proveedorClave: `C${c.proveedorId}`, proveedorNombre: c.proveedor.razonSocial, proveedorDoc: c.proveedor.ruc,
         documento: etiquetaDocumento(c), tipoDocumento: c.tipoDocumento, categoriaGasto: c.categoriaGasto,
-        proveedorTipo: c.proveedor.tipo, afectaComercializacion: c.proveedor.afectaComercializacion,
+        proveedorTipo: c.proveedor.tipo, afectaComercializacion: esCostoDeVenta(c),
         deducible: c.deducible, estadoAlmacen: estados.get(c.id) ?? null,
         descripcion: c.descripcion, proyecto: c.proyecto,
         fechaEmision: fechaLima(c.fechaEmision), moneda: c.moneda, total: c.total,
@@ -923,7 +926,7 @@ exports.resumen = async (req, res) => {
     }
 
     const montos = (lista) => lista.reduce((a, f) => ({ ...a, [f.moneda]: r2((a[f.moneda] || 0) + f.saldo) }), {});
-    // Saldo por grupo: costo de venta (proveedores que afectan la comercialización) o gasto operativo.
+    // Saldo por grupo: costo de venta o gasto operativo (por categoría del documento; sin ella, por proveedor).
     const porGrupo = {
       costoVenta: montos(filas.filter((f) => f.afectaComercializacion)),
       gastoOperativo: montos(filas.filter((f) => !f.afectaComercializacion)),
@@ -1001,16 +1004,18 @@ exports.opciones = async (req, res) => {
 exports.gastoDeProyecto = async (proyectoId) => {
   const cuentas = await prisma.cuentaPorPagar.findMany({
     where: { proyectoId, anulado: false },
-    select: { id: true, serie: true, numero: true, numeroInterno: true, fechaEmision: true, moneda: true, tipoCambio: true, valorVenta: true, total: true, proveedor: { select: { razonSocial: true } } },
+    select: { id: true, tipoDocumento: true, serie: true, numero: true, numeroInterno: true, fechaEmision: true, moneda: true, tipoCambio: true, valorVenta: true, total: true, proveedor: { select: { razonSocial: true } } },
     orderBy: { fechaEmision: "asc" },
   });
   const enSoles = (c, v) => (c.moneda === "PEN" ? v : r2(v * (c.tipoCambio || 1)));
+  // La boleta no da crédito fiscal: su IGV sí es costo.
+  const costo = (c) => (c.tipoDocumento === "BOLETA" ? c.total : c.valorVenta);
   return {
-    // Sin IGV (el IGV de compras es crédito fiscal, no costo del proyecto).
-    totalSinIgv: r2(cuentas.reduce((a, c) => a + enSoles(c, c.valorVenta), 0)),
+    // Sin IGV (el IGV de compras es crédito fiscal, no costo del proyecto), salvo en boletas.
+    totalSinIgv: r2(cuentas.reduce((a, c) => a + enSoles(c, costo(c)), 0)),
     documentos: cuentas.map((c) => ({
       id: c.id, documento: etiquetaDocumento(c), fecha: fechaLima(c.fechaEmision), proveedor: c.proveedor.razonSocial,
-      moneda: c.moneda, valorVenta: c.valorVenta, total: c.total, valorVentaSoles: enSoles(c, c.valorVenta),
+      moneda: c.moneda, valorVenta: c.valorVenta, total: c.total, valorVentaSoles: enSoles(c, costo(c)),
     })),
   };
 };

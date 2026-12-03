@@ -2,7 +2,7 @@
 //  - cada cuenta de Caja y Bancos (en su moneda; saldo desde su saldo inicial),
 //  - Ventas (facturas y boletas aceptadas, base sin IGV, menos notas de crédito),
 //  - cada categoría de gasto (devengado: facturas de proveedores por fecha de
-//    emisión, base sin IGV, y cuotas de alquiler de paneles por su vencimiento).
+//    emisión, base sin IGV salvo boletas, y cuotas de alquiler de paneles por su vencimiento).
 // Ventas y gastos van en soles (los documentos en dólares, con su tipo de
 // cambio) y su saldo anterior es lo acumulado en el año hasta antes del periodo.
 const prisma = require("../config/prisma");
@@ -94,8 +94,8 @@ async function gastos(desde, hasta) {
       where: { anulado: false, fechaEmision: rangoAnio },
       select: {
         id: true, tipoDocumento: true, serie: true, numero: true, numeroInterno: true, fechaEmision: true, moneda: true, tipoCambio: true,
-        valorVenta: true, descripcion: true, deducible: true, categoriaGastoId: true, proveedorId: true,
-        proveedor: { select: { razonSocial: true } }, _count: { select: { adjuntos: true } },
+        valorVenta: true, total: true, descripcion: true, deducible: true, categoriaGastoId: true, proveedorId: true,
+        proveedor: { select: { razonSocial: true, afectaComercializacion: true } }, _count: { select: { adjuntos: true } },
       },
     }),
     prisma.proveedorCuota.findMany({
@@ -115,12 +115,15 @@ async function gastos(desde, hasta) {
   };
   for (const d of documentos) {
     const fecha = fechaLima(d.fechaEmision);
-    const monto = enSoles(d.moneda, d.valorVenta, d.tipoCambio);
+    // La boleta no da crédito fiscal: su IGV es parte del gasto (criterio del contador).
+    const base = d.tipoDocumento === "BOLETA" ? d.total : d.valorVenta;
+    const monto = enSoles(d.moneda, base, d.tipoCambio);
     if (fecha >= desde) lineas.agregar(d.proveedorId, monto);
-    agregar(d.categoriaGastoId ?? "SIN", {
+    // Sin categoría: costo o gasto según la casilla del proveedor (igual que Cuentas por pagar).
+    agregar(d.categoriaGastoId ?? (d.proveedor.afectaComercializacion ? "SIN-COSTO" : "SIN"), {
       documentoId: d.id, conciliado: d._count.adjuntos > 0,
       fecha, documento: etiquetaDocumento(d),
-      concepto: `${TIPO_DOC_PROVEEDOR[d.tipoDocumento] || "Documento"}${d.deducible ? "" : " (no deducible)"}${d.descripcion ? ` — ${d.descripcion}` : ""}${d.moneda === "USD" ? ` — US$ ${d.valorVenta.toFixed(2)} × ${d.tipoCambio}` : ""}`,
+      concepto: `${TIPO_DOC_PROVEEDOR[d.tipoDocumento] || "Documento"}${d.deducible ? "" : " (no deducible)"}${d.descripcion ? ` — ${d.descripcion}` : ""}${d.tipoDocumento === "BOLETA" ? " (con IGV)" : ""}${d.moneda === "USD" ? ` — US$ ${base.toFixed(2)} × ${d.tipoCambio}` : ""}`,
       tercero: d.proveedor.razonSocial, debe: monto, haber: 0,
     });
   }
@@ -145,6 +148,9 @@ async function gastos(desde, hasta) {
   }
   if (porCategoria.has("PANELES")) {
     resultado.push(cerrar({ clave: "CAT-PANELES", nombre: "Alquiler de paneles", grupo: "COSTO_VENTA", naturaleza: "DEUDORA", moneda: "PEN" }, porCategoria.get("PANELES"), desde));
+  }
+  if (porCategoria.has("SIN-COSTO")) {
+    resultado.push(cerrar({ clave: "CAT-SIN-COSTO", nombre: "Sin categoría (costo)", grupo: "COSTO_VENTA", naturaleza: "DEUDORA", moneda: "PEN" }, porCategoria.get("SIN-COSTO"), desde));
   }
   if (porCategoria.has("SIN")) {
     resultado.push(cerrar({ clave: "CAT-SIN", nombre: "Sin categoría", grupo: "GASTO_OPERATIVO", naturaleza: "DEUDORA", moneda: "PEN" }, porCategoria.get("SIN"), desde));

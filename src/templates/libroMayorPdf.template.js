@@ -107,7 +107,7 @@ module.exports = function libroMayorPdf({ desde, hasta, cuentas, totales, result
         <tr class="${i % 2 ? "z" : ""}"><td>${esc(l.nombre)}</td><td class="n">${mon("PEN", l.monto)}</td><td class="n">${l.porcentaje.toFixed(1)}%</td></tr>`).join("")}
       </tbody>
     </table>
-    <div class="kpi-n">Gasto del periodo (base sin IGV) repartido según los % de cada proveedor.</div>` : "";
+    <div class="kpi-n">Gasto del periodo (base sin IGV; boletas con IGV) repartido según los % de cada proveedor.</div>` : "";
   const resumen = cuentas.map((c, i) => `
     <tr class="${i % 2 ? "z" : ""}">
       <td><span class="grupo" style="color:${GRUPO_COLOR[c.grupo]}">●</span> ${esc(GRUPO_LABEL[c.grupo])}</td><td>${esc(c.nombre)}</td>
