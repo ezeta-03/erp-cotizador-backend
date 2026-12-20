@@ -64,13 +64,14 @@ exports.crear = async (req, res) => {
       data: { usuarioId: usuario.id, evento: "INVITADO", realizadoPorId: req.user.id },
     });
 
-    res.status(201).json(usuario);
+    const correoEnviado = await sendActivationEmail({ to: email, name: nombre, token, marca: usuario.marca })
+      .then(() => true)
+      .catch((mailErr) => {
+        console.error("❌ Error enviando email de activación:", mailErr.message);
+        return false;
+      });
 
-    try {
-      await sendActivationEmail({ to: email, name: nombre, token });
-    } catch (mailErr) {
-      console.error("❌ Error enviando email de activación:", mailErr.message);
-    }
+    res.status(201).json({ ...usuario, correoEnviado });
   } catch (error) {
     console.error("❌ Error creando usuario:", error.message);
     res.status(500).json({ message: "Error al crear usuario", error: error.message });
@@ -204,14 +205,17 @@ exports.reinvitar = async (req, res) => {
       data: { usuarioId: id, evento: "REINVITADO", realizadoPorId: req.user.id },
     });
 
-    res.json({ message: "Invitación reenviada correctamente" });
-
-    try {
-      await sendActivationEmail({ to: emailDestino, name: usuario.nombre, token });
-      console.log(`📧 Reinvitación enviada a ${emailDestino}`);
-    } catch (mailErr) {
-      console.error("❌ Error enviando reinvitación:", mailErr.message);
+    const correoEnviado = await sendActivationEmail({ to: emailDestino, name: usuario.nombre, token, marca: usuario.marca })
+      .then(() => true)
+      .catch((mailErr) => {
+        console.error("❌ Error enviando reinvitación:", mailErr.message);
+        return false;
+      });
+    if (!correoEnviado) {
+      return res.status(502).json({ message: "La invitación quedó registrada, pero el correo no se pudo enviar. Intenta reinvitar en unos minutos." });
     }
+
+    res.json({ message: "Invitación reenviada correctamente" });
   } catch (error) {
     res.status(500).json({ message: "Error reinvitando usuario", error: error.message });
   }

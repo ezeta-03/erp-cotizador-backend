@@ -222,4 +222,21 @@ app.get("/migo/api/v2/cpe", migoAuth, (req, res) => {
   });
 });
 
+// ── Brevo: los correos no salen; se leen en http://localhost:4900/correos ──
+//   BREVO_URL=http://localhost:4900/brevo  BREVO_API_KEY=simulado
+const correos = [];
+app.post("/brevo", (req, res) => {
+  const { to = [], subject, htmlContent } = req.body || {};
+  // "falla@..." sirve para probar el aviso de correo no enviado.
+  if (to.some((t) => t.email.startsWith("falla@"))) return res.status(400).json({ code: "simulado", message: "Fallo simulado" });
+  correos.unshift({ para: to.map((t) => t.email).join(", "), asunto: subject, html: htmlContent, en: new Date() });
+  correos.length = Math.min(correos.length, 30);
+  res.status(201).json({ messageId: crypto.randomUUID() });
+});
+const escHtml = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;");
+app.get("/correos", (req, res) => {
+  res.send(`<!doctype html><meta charset="utf-8"><title>Correos de prueba</title><body style="font-family:sans-serif;max-width:680px;margin:24px auto">
+    <h1>Correos de prueba</h1>${correos.map((c) => `<p><b>${escHtml(c.asunto)}</b><br>Para: ${escHtml(c.para)} · ${c.en.toLocaleTimeString("es-PE")}</p>${c.html}<hr>`).join("") || "<p>Aún no hay correos.</p>"}`);
+});
+
 app.listen(PORT, () => console.log(`[smartpse-mock] escuchando en http://localhost:${PORT}`));

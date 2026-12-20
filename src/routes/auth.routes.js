@@ -11,6 +11,8 @@ const allowRoles = require("../middlewares/role.middleware");
 // ================== AUTH ==================
 router.post("/login", authController.login);
 router.post("/activar", authController.activarCuenta);
+router.post("/recuperar", authController.solicitarRecuperacion);
+router.post("/restablecer", authController.restablecerPassword);
 
 // ================== TODOS LOS ROLES ==================
 router.post("/cambiar-password", auth, authController.cambiarPassword);

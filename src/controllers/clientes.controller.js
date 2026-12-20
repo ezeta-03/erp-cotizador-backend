@@ -234,19 +234,17 @@ exports.invitarCliente = async (req, res) => {
       },
     });
 
-    // Responder antes de enviar el correo para no bloquear la respuesta
-    res.json({ message: "Invitación enviada correctamente" });
-
-    try {
-      await sendActivationEmail({
-        to: email,
-        name: cliente.nombreComercial,
-        token,
+    const correoEnviado = await sendActivationEmail({ to: email, name: cliente.nombreComercial, token, marca: usuarioFinal.marca })
+      .then(() => true)
+      .catch((mailErr) => {
+        console.error("❌ Error enviando invitación al cliente:", mailErr.message);
+        return false;
       });
-      console.log(`📧 Correo de invitación enviado a ${email}`);
-    } catch (mailError) {
-      console.error("❌ ERROR ENVIANDO CORREO DE INVITACIÓN:", mailError.message);
+    if (!correoEnviado) {
+      return res.status(502).json({ message: "La invitación quedó registrada, pero el correo no se pudo enviar. Intenta reinvitar en unos minutos." });
     }
+
+    res.json({ message: "Invitación enviada correctamente" });
   } catch (error) {
     console.error("❌ ERROR INVITAR CLIENTE:", error);
     res

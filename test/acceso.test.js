@@ -1,6 +1,9 @@
 // Pruebas del acceso (login, activación, clientes desactivados) sin base de
 // datos: se reemplaza el cliente de Prisma por uno simulado. Ejecutar: npm test
 process.env.JWT_SECRET = "prueba";
+process.env.FRONTEND_URL = "https://erp.test/";
+process.env.BREVO_API_KEY = "x";
+process.env.BREVO_URL = "http://brevo.test/";
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const bcrypt = require("bcryptjs");
@@ -13,7 +16,8 @@ const cotizacion = { id: 1, estado: "PENDIENTE", cliente: { usuarioId: 7 }, item
 const prismaFalso = {
   usuario: {
     findUnique: async () => { if (usuario instanceof Error) throw usuario; return usuario; },
-    update: async () => usuario,
+    findFirst: async () => usuario,
+    update: async ({ data }) => { Object.assign(usuario, data); return usuario; },
   },
   usuarioLog: { create: async () => ({}) },
   cotizacion: {
@@ -27,6 +31,13 @@ require.cache[rutaPrisma] = { id: rutaPrisma, filename: rutaPrisma, loaded: true
 
 const app = require("../src/App");
 let servidor, base;
+const correos = []; // correos "enviados": se intercepta la llamada a Brevo
+const fetchReal = global.fetch;
+global.fetch = async (url, op) => {
+  if (url !== process.env.BREVO_URL) return fetchReal(url, op);
+  correos.push(JSON.parse(op.body));
+  return { ok: true };
+};
 before(async () => {
   await new Promise((ok) => { servidor = app.listen(0, "127.0.0.1", ok); });
   base = `http://127.0.0.1:${servidor.address().port}/api`;
@@ -73,7 +84,63 @@ test("login: entra el cliente activo y el usuario interno, no el desactivado ni 
   usuario = activo({ cliente: { activo: false } });
   assert.equal(await entrar(), 403);
   usuario = activo({ password: null });
-  assert.equal(await entrar(), 403);
+  assert.equal(await entrar(), 401);
+});
+
+test("login: no revela si el correo existe y bloquea tras 10 fallos", async () => {
+  const fallar = async (email, password = "mala") => {
+    const r = await post("/auth/login", { email, password });
+    return { status: r.status, message: (await r.json()).message };
+  };
+  usuario = null;
+  const inexistente = await fallar("nadie@b.com");
+  usuario = activo();
+  assert.deepEqual(await fallar("otro@b.com"), inexistente);
+  for (let i = 0; i < 10; i++) assert.equal((await fallar("bloqueo@b.com")).status, 401);
+  assert.equal((await fallar("bloqueo@b.com", "secreta1")).status, 429);
+});
+
+test("recuperar: el enlace cambia la contraseña una sola vez", async () => {
+  usuario = activo({ email: "r@b.com" });
+  correos.length = 0;
+  const r = await post("/auth/recuperar", { email: "r@b.com" });
+  assert.equal(r.status, 200);
+  await new Promise((ok) => setTimeout(ok, 50));
+  assert.equal(correos.length, 1);
+  const enlace = correos[0].textContent.match(/https:\S+/)[0];
+  assert.ok(enlace.startsWith("https://erp.test/restablecer?token="), enlace);
+  const t = new URL(enlace).searchParams.get("token");
+
+  // El enlace no sirve como sesión, ni una sesión como enlace.
+  assert.equal((await get("/auth/me", t)).status, 401);
+  assert.equal((await post("/auth/restablecer", { token: token("CLIENTE"), password: "nueva123" })).status, 400);
+
+  assert.equal((await post("/auth/restablecer", { token: t, password: "abc" })).status, 400);
+  assert.equal((await post("/auth/restablecer", { token: t, password: "nueva123" })).status, 200);
+  assert.ok(bcrypt.compareSync("nueva123", usuario.password));
+  assert.equal((await post("/auth/restablecer", { token: t, password: "otra1234" })).status, 400);
+  assert.equal((await post("/auth/restablecer", { password: "otra1234" })).status, 400);
+});
+
+test("recuperar: misma respuesta sin cuenta o desactivada, sin enviar correo; máximo 3 por hora", async () => {
+  const pedir = async (email) => {
+    const r = await post("/auth/recuperar", { email });
+    return { status: r.status, cuerpo: await r.json() };
+  };
+  correos.length = 0;
+  usuario = null;
+  const sinCuenta = await pedir("nadie@b.com");
+  usuario = activo({ email: "d@b.com", cliente: { activo: false } });
+  assert.deepEqual(await pedir("d@b.com"), sinCuenta);
+  usuario = activo({ email: "d@b.com", activo: false });
+  assert.deepEqual(await pedir("d@b.com"), sinCuenta);
+  await new Promise((ok) => setTimeout(ok, 50));
+  assert.equal(correos.length, 0);
+
+  usuario = activo({ email: "t@b.com" });
+  for (let i = 0; i < 5; i++) assert.deepEqual(await pedir("t@b.com"), sinCuenta);
+  await new Promise((ok) => setTimeout(ok, 50));
+  assert.equal(correos.length, 3);
 });
 
 test("desactivar al cliente corta su sesión abierta", async () => {

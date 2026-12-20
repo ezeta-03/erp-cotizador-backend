@@ -6,10 +6,10 @@ const TITULO = { FACTURA: "Factura", BOLETA: "Boleta de venta", NOTA_CREDITO: "N
 const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 // Envío por la API de Brevo. adjuntos: [{ nombre, contenido: Buffer }].
-async function enviarBrevo({ para, remitenteNombre, asunto, texto, html, adjuntos = [] }) {
+async function enviarBrevo({ para, remitenteNombre, asunto, texto, html, adjuntos = [], remitente = process.env.MAIL_FROM, espera = 30000 }) {
   const apiKey = (process.env.BREVO_API_KEY || "").trim();
-  const remitente = (process.env.MAIL_FROM || "").trim();
-  if (!apiKey || !remitente) {
+  const correoRemitente = (remitente || "").trim();
+  if (!apiKey || !correoRemitente) {
     const e = new Error("Correo sin configurar: faltan BREVO_API_KEY o MAIL_FROM");
     e.status = 503;
     throw e;
@@ -17,12 +17,12 @@ async function enviarBrevo({ para, remitenteNombre, asunto, texto, html, adjunto
 
   let res;
   try {
-    res = await fetch("https://api.brevo.com/v3/smtp/email", {
+    res = await fetch(process.env.BREVO_URL || "https://api.brevo.com/v3/smtp/email", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json", "api-key": apiKey },
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(espera),
       body: JSON.stringify({
-        sender: { email: remitente, name: remitenteNombre },
+        sender: { email: correoRemitente, name: remitenteNombre },
         to: para.map((email) => ({ email })),
         subject: asunto,
         textContent: texto,
@@ -113,4 +113,4 @@ async function enviarRecordatorioCobro({ para, clienteNombre, documentos, emisor
   });
 }
 
-module.exports = { enviarComprobantePorCorreo, enviarRecordatorioCobro };
+module.exports = { enviarBrevo, enviarComprobantePorCorreo, enviarRecordatorioCobro };
