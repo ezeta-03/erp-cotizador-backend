@@ -155,6 +155,9 @@ exports.invitarCliente = async (req, res) => {
     if (!cliente) {
       return res.status(400).json({ message: "Cliente inválido" });
     }
+    if (!cliente.activo) {
+      return res.status(400).json({ message: "El cliente está desactivado. Actívalo antes de invitarlo." });
+    }
 
     // Si este cliente ya está vinculado a otra cuenta, no la reemplazamos
     // silenciosamente al reinvitar con un correo distinto (dejaría huérfana

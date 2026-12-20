@@ -11,9 +11,10 @@ async function verificarToken(token, req, res, next) {
 
     const usuario = await prisma.usuario.findUnique({
       where: { id: decoded.id },
-      select: { activo: true, marca: true },
+      select: { activo: true, marca: true, cliente: { select: { activo: true } } },
     });
-    if (!usuario || !usuario.activo) {
+    // Un cliente desactivado pierde el acceso al portal aunque su usuario siga activo.
+    if (!usuario || !usuario.activo || usuario.cliente?.activo === false) {
       return res.status(401).json({ message: "Cuenta desactivada" });
     }
 

@@ -18,6 +18,19 @@ async function cuentasDeCotizacion(elegidas, total) {
 }
 const { crearDesdeCotizacion: crearProyectoInterno } = require("./proyectos.controller");
 
+// Ítems tal como los puede ver el CLIENTE: solo lo que muestran su vista y su
+// PDF. Nunca incluir costos, márgenes ni precios de catálogo.
+const ITEMS_PARA_CLIENTE = {
+  include: {
+    producto: { select: { id: true, nombre: true, servicio: true, material: true, unidad: true } },
+    servicioNetwise: { select: { id: true, nombre: true, unidad: true } },
+    panel: { select: { id: true, codigo: true, nombre: true, ubicacion: true } },
+    adicionales: {
+      select: { id: true, seleccionado: true, precio: true, adicional: { select: { id: true, nombre: true } } },
+    },
+  },
+};
+
 const registrarLog = (client, { cotizacionId, usuarioId, estadoAnterior, estadoNuevo, comentario }) =>
   client.cotizacionLog.create({
     data: {
@@ -350,7 +363,7 @@ exports.ultimaCotizacionCliente = async (req, res) => {
     const cotizacion = await prisma.cotizacion.findFirst({
       where: { clienteId: usuario.cliente.id },
       include: {
-        items: { include: { producto: true, panel: true } },
+        items: ITEMS_PARA_CLIENTE,
       },
       orderBy: { createdAt: "desc" },
     });
@@ -505,7 +518,7 @@ exports.obtenerCotizacion = async (req, res) => {
       include: {
         cliente: true,
         usuario: { select: { nombre: true, role: true } },
-        items: {
+        items: req.user.role === "CLIENTE" ? ITEMS_PARA_CLIENTE : {
           include: {
             producto: true,
             servicioNetwise: true,
@@ -572,14 +585,7 @@ exports.misCotizaciones = async (req, res) => {
       where: { clienteId: usuario.cliente.id },
       include: {
         cliente: true,
-        items: {
-          include: {
-            producto: true,
-            servicioNetwise: true,
-            panel: true,
-            adicionales: { include: { adicional: true } },
-          },
-        },
+        items: ITEMS_PARA_CLIENTE,
         usuario: { select: { nombre: true } },
       },
       orderBy: { createdAt: "desc" },

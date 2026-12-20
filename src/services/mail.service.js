@@ -1,5 +1,7 @@
 const https = require("https");
 
+const esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
 exports.sendActivationEmail = async ({ to, name, token }) => {
   const frontendUrl = process.env.FRONTEND_URL || "https://erp-zaazmago.web.app";
   const activationLink = `${frontendUrl}/activar?token=${token}`;
@@ -18,14 +20,14 @@ exports.sendActivationEmail = async ({ to, name, token }) => {
     to: [{ email: to }],
     subject: "Activa tu cuenta — Sistema de Cotización ZAAZMAGO",
     htmlContent: `
-     Put your HTML text here<div style="font-family: Arial, sans-serif; background: #f4f6f9; padding: 24px 0; color: #111;">
+     <div style="font-family: Arial, sans-serif; background: #f4f6f9; padding: 24px 0; color: #111;">
         <div style="width: 100%; max-width: 520px; margin: 0 auto; background: #ffffff; border-radius: 20px; box-shadow: 0 18px 50px rgba(15, 23, 42, 0.08); overflow: hidden;">
           <div style="padding: 28px 28px 18px; border-bottom: 1px solid #e5e7eb; background: #fff;">
             <div style="text-align: center; margin-bottom: 20px;">
               <img src="https://zaaz-actividades.web.app/logo_black.svg" alt="ZAAZMAGO" style="height: 40px; width: auto;" />
             </div>
             <div style="font-size: 12px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: #111; opacity: 0.65; margin-bottom: 14px;">Sistema de Cotización</div>
-            <h2 style="margin: 0 0 10px; font-size: 28px; line-height: 1.15;">Hola, ${name} 👋</h2>
+            <h2 style="margin: 0 0 10px; font-size: 28px; line-height: 1.15;">Hola, ${esc(name)} 👋</h2>
             <p style="margin: 0; color: #4b5563; font-size: 15px; line-height: 1.7;">
               Has sido invitado al sistema de cotización de <strong>ZAAZMAGO</strong>. Crea tu contraseña y activa tu cuenta para comenzar a gestionar cotizaciones de forma rápida.
             </p>
