@@ -2,6 +2,7 @@ const prisma = require("../config/prisma");
 const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
 const { sendActivationEmail } = require("../services/mail.service");
+const { errorPassword } = require("../utils/passwordSegura");
 
 const MARCAS = ["ZAAZMAGO", "NETWISE"];
 
@@ -108,6 +109,8 @@ exports.actualizar = async (req, res) => {
     const data = { nombre, email, role, ...(marca && { marca }) };
 
     if (password) {
+      const invalida = errorPassword(password);
+      if (invalida) return res.status(400).json({ message: invalida });
       data.password = await bcrypt.hash(password, 10);
     }
 

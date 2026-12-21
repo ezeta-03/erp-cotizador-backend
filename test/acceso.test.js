@@ -55,16 +55,17 @@ const get = (ruta, t) => fetch(base + ruta, { headers: { Authorization: `Bearer 
 const activo = (extra = {}) => ({ id: 7, nombre: "Martín", activo: true, marca: "ZAAZMAGO", role: "CLIENTE", password: bcrypt.hashSync("secreta1", 4), cliente: { id: 3, activo: true }, ...extra });
 
 test("activar sin token o con la base caída responde error y no tumba el servidor", async () => {
-  assert.equal((await post("/auth/activar", { password: "abcdef" })).status, 400);
+  assert.equal((await post("/auth/activar", { password: "Segura#2026" })).status, 400);
   usuario = new Error("base caída");
-  assert.equal((await post("/auth/activar", { token: "x", password: "abcdef" })).status, 500);
+  assert.equal((await post("/auth/activar", { token: "x", password: "abcdef12" })).status, 400);
+  assert.equal((await post("/auth/activar", { token: "x", password: "Segura#2026" })).status, 500);
 });
 
 test("activar con token vigente funciona; vencido, no", async () => {
   usuario = activo({ activationExpires: new Date(Date.now() + 1e6) });
-  assert.equal((await post("/auth/activar", { token: "x", password: "abcdef" })).status, 200);
+  assert.equal((await post("/auth/activar", { token: "x", password: "Segura#2026" })).status, 200);
   usuario = activo({ activationExpires: new Date(Date.now() - 1e6) });
-  assert.equal((await post("/auth/activar", { token: "x", password: "abcdef" })).status, 400);
+  assert.equal((await post("/auth/activar", { token: "x", password: "Segura#2026" })).status, 400);
 });
 
 test("cambiar contraseña valida los datos", async () => {
@@ -72,7 +73,8 @@ test("cambiar contraseña valida los datos", async () => {
   const t = token("CLIENTE");
   assert.equal((await post("/auth/cambiar-password", {}, t)).status, 400);
   assert.equal((await post("/auth/cambiar-password", { actual: "secreta1", nueva: "abc" }, t)).status, 400);
-  assert.equal((await post("/auth/cambiar-password", { actual: "secreta1", nueva: "abcdef" }, t)).status, 200);
+  assert.equal((await post("/auth/cambiar-password", { actual: "secreta1", nueva: "Abcdefg1" }, t)).status, 400);
+  assert.equal((await post("/auth/cambiar-password", { actual: "secreta1", nueva: "Abcdef#1" }, t)).status, 200);
 });
 
 test("login: entra el cliente activo y el usuario interno, no el desactivado ni quien no activó", async () => {
@@ -113,13 +115,13 @@ test("recuperar: el enlace cambia la contraseña una sola vez", async () => {
 
   // El enlace no sirve como sesión, ni una sesión como enlace.
   assert.equal((await get("/auth/me", t)).status, 401);
-  assert.equal((await post("/auth/restablecer", { token: token("CLIENTE"), password: "nueva123" })).status, 400);
+  assert.equal((await post("/auth/restablecer", { token: token("CLIENTE"), password: "Nueva#123" })).status, 400);
 
   assert.equal((await post("/auth/restablecer", { token: t, password: "abc" })).status, 400);
-  assert.equal((await post("/auth/restablecer", { token: t, password: "nueva123" })).status, 200);
-  assert.ok(bcrypt.compareSync("nueva123", usuario.password));
-  assert.equal((await post("/auth/restablecer", { token: t, password: "otra1234" })).status, 400);
-  assert.equal((await post("/auth/restablecer", { password: "otra1234" })).status, 400);
+  assert.equal((await post("/auth/restablecer", { token: t, password: "Nueva#123" })).status, 200);
+  assert.ok(bcrypt.compareSync("Nueva#123", usuario.password));
+  assert.equal((await post("/auth/restablecer", { token: t, password: "Otra#1234" })).status, 400);
+  assert.equal((await post("/auth/restablecer", { password: "Otra#1234" })).status, 400);
 });
 
 test("recuperar: misma respuesta sin cuenta o desactivada, sin enviar correo; máximo 3 por hora", async () => {
@@ -176,4 +178,13 @@ test("el cliente no recibe costos, márgenes ni precios de catálogo", async () 
   usuario = activo({ role: "ADMIN", cliente: null });
   await get("/cotizaciones/1", token("ADMIN"));
   assert.ok(camposEnviados("Cotizacion", { include: consulta.include }).includes("items.producto.margen"));
+});
+
+test("contraseña segura: 8+ con minúscula, mayúscula, número y símbolo", () => {
+  const { errorPassword } = require("../src/utils/passwordSegura");
+  assert.equal(errorPassword("Segura#2026"), null);
+  assert.equal(errorPassword("Ñandú#2026"), null);
+  assert.match(errorPassword("abcdef12"), /mayúscula, un símbolo/);
+  assert.match(errorPassword("Ab#1"), /8 caracteres/);
+  assert.ok(errorPassword(undefined));
 });

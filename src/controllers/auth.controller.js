@@ -3,6 +3,7 @@ const jwt = require("jsonwebtoken");
 const prisma = require("../config/prisma");
 const { enviarRecuperacion } = require("../services/mail.service");
 const { crearLimite } = require("../utils/limiteIntentos");
+const { errorPassword } = require("../utils/passwordSegura");
 
 const QUINCE_MIN = 15 * 60 * 1000;
 const UNA_HORA = 60 * 60 * 1000;
@@ -112,9 +113,8 @@ exports.solicitarRecuperacion = async (req, res) => {
 exports.restablecerPassword = async (req, res) => {
   try {
     const { token, password } = req.body;
-    if (typeof password !== "string" || password.length < 6) {
-      return res.status(400).json({ message: "La contraseña debe tener al menos 6 caracteres" });
-    }
+    const invalida = errorPassword(password);
+    if (invalida) return res.status(400).json({ message: invalida });
 
     const id = typeof token === "string" ? jwt.decode(token)?.id : null;
     const user = Number.isInteger(id)
@@ -148,9 +148,8 @@ exports.activarCuenta = async (req, res) => {
     if (typeof token !== "string" || !token) {
       return res.status(400).json({ message: "Token inválido" });
     }
-    if (typeof password !== "string" || password.length < 6) {
-      return res.status(400).json({ message: "La contraseña debe tener al menos 6 caracteres" });
-    }
+    const invalida = errorPassword(password);
+    if (invalida) return res.status(400).json({ message: invalida });
 
     const user = await prisma.usuario.findUnique({
       where: { activationToken: token },
@@ -194,9 +193,8 @@ exports.cambiarPassword = async (req, res) => {
     if (typeof actual !== "string" || !actual) {
       return res.status(400).json({ message: "Ingresa tu contraseña actual" });
     }
-    if (typeof nueva !== "string" || nueva.length < 6) {
-      return res.status(400).json({ message: "La nueva contraseña debe tener al menos 6 caracteres" });
-    }
+    const invalida = errorPassword(nueva);
+    if (invalida) return res.status(400).json({ message: invalida });
 
     const user = await prisma.usuario.findUnique({
       where: { id: req.user.id },
