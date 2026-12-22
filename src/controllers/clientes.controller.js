@@ -4,6 +4,15 @@ const bcrypt = require("bcryptjs");
 const { sendActivationEmail } = require("../services/mail.service");
 const { leerCondicion } = require("../utils/condicionPago");
 // const db = require("../models"); // ajusta según tu ORM/estructura
+
+// El documento es único: dice qué cliente ya lo tiene, para que lo busquen en la lista.
+async function responderDocumentoRepetido(req, res) {
+  const { documento } = req.body;
+  const otro = await prisma.cliente.findUnique({ where: { documento } }).catch(() => null);
+  const quien = otro ? `: ${otro.nombreComercial}${otro.activo ? "" : " (desactivado)"}` : "";
+  res.status(409).json({ message: `Ya existe un cliente con el documento ${documento}${quien}` });
+}
+
 // Crear cliente
 exports.crear = async (req, res) => {
   try {
@@ -25,6 +34,7 @@ exports.crear = async (req, res) => {
     res.json(cliente);
   } catch (error) {
     if (error.status === 400) return res.status(400).json({ message: error.message });
+    if (error.code === "P2002") return responderDocumentoRepetido(req, res);
     console.error("❌ Prisma error:", error);
     res.status(500).json({
       message: "Error al crear cliente",
@@ -102,6 +112,7 @@ exports.actualizar = async (req, res) => {
     res.json(cliente);
   } catch (error) {
     if (error.status === 400) return res.status(400).json({ message: error.message });
+    if (error.code === "P2002") return responderDocumentoRepetido(req, res);
     console.error("❌ Prisma error:", error);
     res.status(500).json({
       message: "Error al actualizar cliente",
