@@ -1,5 +1,5 @@
+const { htmlAPdf } = require("../services/pdf.service");
 const prisma = require("../config/prisma");
-const puppeteer = require("puppeteer");
 const ordenAlmacenTemplate = require("../templates/ordenAlmacenPdf.template");
 const { resolverProyectoId } = require("./proyectos.controller");
 
@@ -157,7 +157,6 @@ exports.crearOrden = async (req, res) => {
 
 /* ── PDF imprimible de la orden ───────────────────────────────────────────── */
 exports.pdfOrden = async (req, res) => {
-  let browser = null;
   try {
     const orden = await prisma.ordenAlmacen.findUnique({
       where: { id: Number(req.params.id) },
@@ -165,21 +164,7 @@ exports.pdfOrden = async (req, res) => {
     });
     if (!orden) return res.sendStatus(404);
 
-    browser = await puppeteer.launch({
-      headless: true,
-      // --disable-dev-shm-usage: /dev/shm suele venir muy chico en hosting con
-      // poca RAM (Render free tier) y Chrome se cae al abrir páginas grandes
-      // si no se le dice que use /tmp en su lugar.
-      args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
-      timeout: 120000,
-    });
-    const page = await browser.newPage();
-    await page.setContent(ordenAlmacenTemplate(orden));
-    // page.pdf() devuelve un Uint8Array, no un Buffer real — Express no lo
-    // reconoce como binario y lo manda como JSON si no se envuelve acá.
-    const pdf = Buffer.from(await page.pdf({ format: "A4", printBackground: true }));
-    await browser.close();
-    browser = null;
+    const pdf = await htmlAPdf(ordenAlmacenTemplate(orden));
 
     res.set({
       "Content-Type": "application/pdf",
@@ -188,7 +173,6 @@ exports.pdfOrden = async (req, res) => {
     res.send(pdf);
   } catch (error) {
     console.error("❌ Error generando PDF de orden:", error.message);
-    if (browser) await browser.close().catch(() => {});
     res.status(500).json({ message: "Error generando PDF" });
   }
 };

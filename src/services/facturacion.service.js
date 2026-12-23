@@ -4,8 +4,8 @@ const prisma = require("../config/prisma");
 const { emisor } = require("../config/emisor");
 const { generarXml, nombreArchivo } = require("./sunat/ubl");
 const pse = require("./smartpse.client");
+const { r2 } = require("../utils/importes");
 
-const r2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 // Siguiente correlativo de la serie. El upsert con increment se ejecuta como
 // un solo UPDATE ... RETURNING, así dos emisiones simultáneas no repiten número.
@@ -93,4 +93,4 @@ async function emitirUnaVez(id) {
   return cargar(id);
 }
 
-module.exports = { emitir, siguienteCorrelativo, estadoDeEnvio, r2 };
+module.exports = { emitir, siguienteCorrelativo, estadoDeEnvio };

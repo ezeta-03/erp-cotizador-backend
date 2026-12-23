@@ -1,10 +1,11 @@
 const prisma = require("../config/prisma");
-const puppeteer = require("puppeteer");
 const cotizacionTemplate = require("../templates/cotizacionPdf.template");
 const { generarGlosa } = require("../utils/glosa");
 const { crearProyectoDesdeCotizacion } = require("../services/proyectoBridge");
 const { esNetwise } = require("../middlewares/netwise.middleware");
-const { IGV_RATE, MARGEN_MINIMO } = require("../config/negocio");
+const { MARGEN_MINIMO } = require("../config/negocio");
+const { r2, totales } = require("../utils/importes");
+const { htmlAPdf } = require("../services/pdf.service");
 const { leerCondicion } = require("../utils/condicionPago");
 const { Prisma } = require("@prisma/client");
 const { copiaCuentas, cuentasParaDocumentos, cuentasSugeridas } = require("../services/cajaBancos.service");
@@ -65,7 +66,16 @@ const clamp = (v, min = 0.01) => {
 // Recalcula el precio real de un item de cotización desde el catálogo actual
 // (producto/panel + adicionales), sin confiar en el precio que mande el
 // cliente — así el chequeo de margen mínimo no es decorativo.
+// Rechaza los importes en 0: SUNAT no los admite y la cotización no se podría facturar.
 async function calcularItem(client, item, margen) {
+  const calc = await precioDeItem(client, item, margen);
+  if (!(calc.precio > 0 && calc.subtotal > 0)) {
+    throw new Error(`${item.nombre || "Un ítem"}: el importe es S/ 0.00; revisa las medidas, la cantidad o el precio del catálogo`);
+  }
+  return calc;
+}
+
+async function precioDeItem(client, item, margen) {
   const cantidad = clamp(item.cantidad, 0.01);
 
   // Servicio Netwise: precio de venta del catálogo, sin margen ni medidas.
@@ -73,7 +83,7 @@ async function calcularItem(client, item, margen) {
     const servicio = await client.servicioNetwise.findUnique({ where: { id: parseInt(item.servicioNetwiseId) } });
     if (!servicio) throw new Error(`Servicio ${item.servicioNetwiseId} no existe`);
     const precio = parseFloat(Number(servicio.precio).toFixed(2));
-    const subtotal = parseFloat((precio * cantidad).toFixed(2));
+    const subtotal = r2(precio * cantidad);
     return { precio, subtotal, cantidad, medida: 1, medidaAncho: null, medidaAlto: null, adicionalesValidados: [] };
   }
 
@@ -108,7 +118,7 @@ async function calcularItem(client, item, margen) {
 
     const precioBase = parseFloat((producto.precio_final * medida + sumaAdicionales).toFixed(2));
     const precio = parseFloat((precioBase * (1 + margen / 100)).toFixed(2));
-    const subtotal = parseFloat((precio * cantidad).toFixed(2));
+    const subtotal = r2(precio * cantidad);
 
     return { precio, subtotal, cantidad, medida, medidaAncho, medidaAlto, adicionalesValidados };
   }
@@ -124,7 +134,7 @@ async function calcularItem(client, item, margen) {
 
     const precioBase = parseFloat(Number(base || 0).toFixed(2));
     const precio = parseFloat((precioBase * (1 + margen / 100)).toFixed(2));
-    const subtotal = parseFloat((precio * cantidad).toFixed(2));
+    const subtotal = r2(precio * cantidad);
 
     return { precio, subtotal, cantidad, medida: 1, medidaAncho: null, medidaAlto: null, adicionalesValidados: [] };
   }
@@ -149,7 +159,8 @@ function validarItemsMarca(items, marca) {
 ========================= */
 exports.crearCotizacion = async (req, res) => {
   try {
-    const { clienteId, items, margen: margenInput, conIgv, borradorId } = req.body;
+    const { clienteId, items, margen: margenInput, borradorId } = req.body;
+    const conIgv = req.body.conIgv === undefined ? true : Boolean(req.body.conIgv);
 
     const clienteIdInt = parseInt(clienteId);
     const usuarioIdInt = req.user.id;
@@ -214,7 +225,7 @@ exports.crearCotizacion = async (req, res) => {
         marca,
         estado: "PENDIENTE",
         total: 0,
-        conIgv: conIgv !== undefined ? Boolean(conIgv) : true,
+        conIgv,
         items: {
           create: items.map((item, i) => {
             const calc = itemsCalculados[i];
@@ -261,19 +272,19 @@ exports.crearCotizacion = async (req, res) => {
     });
 
     // numero es @unique: si otra cotización del mismo vendedor se creó a la vez
-    // y tomó el mismo número, se recalcula y se reintenta.
+    // y tomó el mismo número, se recalcula y se reintenta tras una pausa al azar.
     let cotizacion;
     for (let intento = 1; ; intento++) {
       try {
         cotizacion = await crear(await siguienteNumero(usuarioIdInt, marca));
         break;
       } catch (err) {
-        if (err.code !== "P2002" || intento >= 3) throw err;
+        if (err.code !== "P2002" || intento >= 10) throw err;
+        await new Promise((ok) => setTimeout(ok, Math.random() * 50 * intento));
       }
     }
 
-    const valorVenta = cotizacion.items.reduce((acc, item) => acc + item.subtotal, 0);
-    const total = parseFloat((conIgv ? valorVenta * (1 + IGV_RATE) : valorVenta).toFixed(2));
+    const { total } = totales(cotizacion.items.map((item) => item.subtotal), conIgv);
 
     const updated = await prisma.cotizacion.update({
       where: { id: cotizacion.id },
@@ -430,55 +441,6 @@ exports.responderCotizacion = async (req, res) => {
   } catch (error) {
     console.error("❌ Error respondiendo cotización:", error);
     res.status(500).json({ message: "Error respondiendo cotización", error: error.message });
-  }
-};
-
-/* =========================
-   VENTAS/ADMIN/CONTABLE: FACTURAR
-========================= */
-// Marca FACTURADA una cotización cuya factura se emitió fuera del ERP (p. ej.
-// en el portal SOL). Si llega comprobanteExterno ("E001-1042") queda en el
-// historial. Las emitidas desde el ERP pasan a FACTURADA solas al ser aceptadas.
-exports.facturarCotizacion = async (req, res) => {
-  try {
-    const cotizacionId = Number(req.params.id);
-    const comprobanteExterno = String(req.body?.comprobanteExterno || "").trim().toUpperCase();
-    if (comprobanteExterno && !/^[A-Z0-9]{4}-\d{1,8}$/.test(comprobanteExterno)) {
-      return res.status(400).json({ message: "El número del comprobante debe tener la forma E001-1042" });
-    }
-
-    const cotizacion = await prisma.cotizacion.findUnique({ where: { id: cotizacionId } });
-    if (!cotizacion) return res.status(404).json({ message: "Cotización no encontrada" });
-    if (req.user.role === "VENTAS" && cotizacion.usuarioId !== req.user.id) {
-      return res.status(403).json({ message: "No autorizado" });
-    }
-
-    // updateMany con el estado en el WHERE: si dos peticiones llegan casi a
-    // la vez, solo una encuentra la fila todavía en APROBADA y la cambia; la
-    // otra recibe count=0 y el 400 de abajo, en vez de facturar dos veces.
-    const { count } = await prisma.cotizacion.updateMany({
-      where: { id: cotizacionId, estado: "APROBADA" },
-      data: { estado: "FACTURADA", facturadaAt: new Date() },
-    });
-
-    if (count === 0) {
-      return res.status(400).json({ message: "Solo se puede facturar una cotización aprobada" });
-    }
-
-    const updated = await prisma.cotizacion.findUnique({ where: { id: cotizacionId } });
-
-    await registrarLog(prisma, {
-      cotizacionId,
-      usuarioId: req.user.id,
-      estadoAnterior: "APROBADA",
-      estadoNuevo: "FACTURADA",
-      comentario: comprobanteExterno ? `Facturada fuera del ERP: ${comprobanteExterno}` : null,
-    });
-
-    res.json(updated);
-  } catch (error) {
-    console.error("❌ Error facturando cotización:", error);
-    res.status(500).json({ message: "Error facturando cotización", error: error.message });
   }
 };
 
@@ -651,6 +613,12 @@ exports.renegociarCotizacion = async (req, res) => {
       solicitudUsada = solicitud;
     }
 
+    let itemsCalculados;
+    try {
+      itemsCalculados = await Promise.all(items.map((item) => calcularItem(prisma, item, margen)));
+    } catch (err) {
+      return res.status(400).json({ message: err.message });
+    }
 
     const updated = await prisma.$transaction(async (tx) => {
       const existingItems = await tx.cotizacionItem.findMany({
@@ -663,11 +631,8 @@ exports.renegociarCotizacion = async (req, res) => {
         await tx.cotizacionItem.deleteMany({ where: { cotizacionId: Number(id) } });
       }
 
-      let valorVenta = 0;
-
-      for (const item of items) {
-        const calc = await calcularItem(tx, item, margen);
-        valorVenta += calc.subtotal;
+      for (const [i, item] of items.entries()) {
+        const calc = itemsCalculados[i];
 
         const glosa = calc.adicionalesValidados.length
           ? calc.adicionalesValidados.map((a) => `con ${a.nombre}`).join(", ")
@@ -701,7 +666,7 @@ exports.renegociarCotizacion = async (req, res) => {
       }
 
       const igvFlag = conIgv !== undefined ? Boolean(conIgv) : cotizacion.conIgv;
-      const total = parseFloat((igvFlag ? valorVenta * (1 + IGV_RATE) : valorVenta).toFixed(2));
+      const { total } = totales(itemsCalculados.map((calc) => calc.subtotal), igvFlag);
 
       const result = await tx.cotizacion.update({
         where: { id: Number(id) },
@@ -755,7 +720,6 @@ exports.renegociarCotizacion = async (req, res) => {
    PDF
 ========================= */
 exports.generarPdf = async (req, res) => {
-  let browser = null;
   try {
     const cotizacion = await prisma.cotizacion.findUnique({
       where: { id: Number(req.params.id) },
@@ -789,22 +753,7 @@ exports.generarPdf = async (req, res) => {
       })),
     };
 
-    browser = await puppeteer.launch({
-      headless: true,
-      // --disable-dev-shm-usage: /dev/shm suele venir muy chico en hosting con
-      // poca RAM (Render free tier) y Chrome se cae al abrir páginas grandes
-      // si no se le dice que use /tmp en su lugar.
-      args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-dev-shm-usage"],
-      timeout: 120000,
-    });
-
-    const page = await browser.newPage();
-    await page.setContent(cotizacionTemplate(cotizacionConGlosa));
-    // page.pdf() devuelve un Uint8Array, no un Buffer real — Express no lo
-    // reconoce como binario y lo manda como JSON si no se envuelve acá.
-    const pdf = Buffer.from(await page.pdf({ format: "A4", printBackground: true }));
-    await browser.close();
-    browser = null;
+    const pdf = await htmlAPdf(cotizacionTemplate(cotizacionConGlosa));
 
     res.set({
       "Content-Type": "application/pdf",
@@ -813,7 +762,6 @@ exports.generarPdf = async (req, res) => {
     res.send(pdf);
   } catch (error) {
     console.error("❌ Error generando PDF:", error.message);
-    if (browser) await browser.close().catch(() => {});
     res.status(500).json({ message: "Error generando PDF" });
   }
 };

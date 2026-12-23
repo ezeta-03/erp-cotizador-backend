@@ -10,6 +10,14 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 *
 // Facturación electrónica: emiten y consultan ADMIN y CONTABLE (igual que "Facturar").
 const roles = allowRoles("ADMIN", "CONTABLE");
 
+// Un id que no es un entero válido es un error de quien llama (400), no del servidor.
+for (const parametro of ["id", "pagoId", "adjuntoId"]) {
+  router.param(parametro, (req, res, next, valor) =>
+    /^\d{1,10}$/.test(valor) && Number(valor) >= 1 && Number(valor) <= 2147483647
+      ? next()
+      : res.status(400).json({ message: "Identificador no válido" }));
+}
+
 router.get("/", auth, roles, controller.listar);
 router.post("/", auth, roles, controller.emitirManual);
 router.post("/desde-cotizacion", auth, roles, controller.emitirDesdeCotizacion);

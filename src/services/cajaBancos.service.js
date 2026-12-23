@@ -131,6 +131,13 @@ function cuentasSugeridas(cuentas, { moneda = "PEN", conDetraccion = false } = {
   return cuentas.filter((c) => (c.tipo === "DETRACCIONES" ? conDetraccion : c.moneda === moneda));
 }
 
+// Cuentas de una cotización llevadas a su comprobante: la de detracciones va solo si
+// el comprobante la tiene (al sumar el IGV puede pasar de S/ 700, o ser una boleta).
+function ajustarCuentaDetraccion(cuentas, disponibles, conDetraccion) {
+  const resto = cuentas.filter((c) => c.tipo !== "DETRACCIONES");
+  return conDetraccion ? [...resto, ...disponibles.filter((c) => c.tipo === "DETRACCIONES")] : resto;
+}
+
 // Copia de las cuentas elegidas (ids) para guardar en el documento, en el orden
 // del catálogo; así el PDF no cambia si luego se edita la cuenta. null = sin cuentas.
 async function copiaCuentas(ids) {
@@ -144,5 +151,5 @@ async function copiaCuentas(ids) {
 
 module.exports = {
   TIPOS_CUENTA, MONEDAS, resolverCuenta, movimientosDe, saldoDe,
-  cuentasParaDocumentos, cuentasSugeridas, copiaCuentas,
+  cuentasParaDocumentos, cuentasSugeridas, ajustarCuentaDetraccion, copiaCuentas,
 };

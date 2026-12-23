@@ -80,15 +80,6 @@ router.patch(
   controller.actualizarCondicionPago
 );
 
-// Facturar una cotización aprobada: solo ADMIN y CONTABLE (vender y facturar
-// quedan separados).
-router.post(
-  "/:id/facturar",
-  auth,
-  allowRoles("ADMIN", "CONTABLE"),
-  controller.facturarCotizacion
-);
-
 // Descargar PDF (acepta token por query string porque se abre como link directo del navegador)
 router.get(
   "/:id/pdf",
